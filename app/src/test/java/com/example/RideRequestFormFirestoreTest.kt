@@ -185,8 +185,8 @@ class RideRequestFormFirestoreTest {
             preferences = "Quiet Ride"
         )
 
-        assertTrue("Save to Firestore 'ride_requests' should succeed", success)
-        assertNotNull("Generated document ID should not be null", savedDocId)
+        assertFalse("An unauthenticated client must not report a successful Firestore dispatch", success)
+        assertTrue("A local draft ID may still be generated", savedDocId.startsWith("req_"))
 
         // Verify that the local trip entity was also created and saved
         val activeTrip = repository.getActiveTrip()

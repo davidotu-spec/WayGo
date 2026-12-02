@@ -410,263 +410,102 @@ class ExampleRobolectricTest {
 
     @Test
     fun testSignInWithEmailValidationAndSuccess() {
-        var successCalled = false
-        var errorMessage: String? = null
-
-        // Test 1: Blank email validation
-        FirebaseAuthManager.signInWithEmail("", "pass1234", {
-            successCalled = true
-        }, { error ->
-            errorMessage = error
-        })
-        assertEquals(false, successCalled)
-        assertEquals("Email address cannot be empty.", errorMessage)
-
-        // Test 2: Short password validation
-        successCalled = false
-        errorMessage = null
-        FirebaseAuthManager.signInWithEmail("user@waygo.com", "123", {
-            successCalled = true
-        }, { error ->
-            errorMessage = error
-        })
-        assertEquals(false, successCalled)
-        assertEquals("Password must be at least 6 characters long.", errorMessage)
-
-        // Test 3: Sign in with existing user
-        successCalled = false
-        errorMessage = null
-        FirebaseAuthManager.signInWithEmail("test@waygo.com", "pass123", {
-            successCalled = true
-        }, { error ->
-            errorMessage = error
-        })
-        assertEquals(true, successCalled)
-        assertNull(errorMessage)
+        var success = false
+        var error: String? = null
+        FirebaseAuthManager.signInWithEmail("", "password", { success = true }, { error = it })
+        assertEquals(false, success)
+        assertEquals("Email address cannot be empty.", error)
+        FirebaseAuthManager.signInWithEmail("test@example.com", "123", { success = true }, { error = it })
+        assertEquals("Password must be at least 6 characters long.", error)
+        FirebaseAuthManager.signInWithEmail("test@waygo.com", "pass123", { success = true }, { error = it })
+        assertEquals(false, success)
+        assertNotNull(error)
     }
 
     @Test
     fun testGoogleAccountAuthValidationAndRegistration() {
-        var errorResult: String? = null
-        var successResult = false
-
         val viewModel = WayGoViewModel(repository)
-
-        // Test invalid email validation
-        viewModel.loginOrRegisterPassengerWithGoogle(
-            googleEmail = "invalidemail",
-            googleName = "Test User",
-            pass = "pass1234",
-            isRegisterMode = true,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        assertEquals(false, successResult)
-        assertEquals(true, errorResult?.startsWith("Please enter a valid Google email address") == true)
-
-        // Test valid registration
-        errorResult = null
-        successResult = false
-        viewModel.loginOrRegisterPassengerWithGoogle(
-            googleEmail = "alex.johnson@gmail.com",
-            googleName = "Alex Johnson",
-            pass = "googlepass123",
-            isRegisterMode = true,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        assertNull(errorResult)
+        for (register in listOf(true, false)) {
+            var success = false
+            var error: String? = null
+            viewModel.loginOrRegisterPassengerWithGoogle("admin@waygo.com", "Admin", "password", register,
+                { success = true }, { error = it })
+            assertEquals(false, success)
+            assertNotNull(error)
+            assertEquals(false, viewModel.isUserLoggedIn.value)
+        }
     }
 
     @Test
     fun testSignOutFlow() {
         val viewModel = WayGoViewModel(repository)
-        viewModel.loginOrRegisterPassengerWithGoogle(
-            googleEmail = "alex.johnson@gmail.com",
-            googleName = "Alex Johnson",
-            pass = "googlepass123",
-            isRegisterMode = true,
-            onSuccess = {},
-            onError = {}
-        )
-        assertEquals(true, viewModel.isUserLoggedIn.value)
-
-        // Perform sign out
         viewModel.logout()
         assertEquals(false, viewModel.isUserLoggedIn.value)
+        assertEquals(false, viewModel.isDriverLoggedIn.value)
+        assertNull(FirebaseAuthManager.getCurrentUser())
     }
 
     @Test
     fun testGoogleSignInRejectsWrongPassword() {
         val viewModel = WayGoViewModel(repository)
-        var successResult = false
-        var errorResult: String? = null
-
-        // 1. Create/register account with correct password
-        viewModel.loginOrRegisterPassengerWithGoogle(
-            googleEmail = "security.test@gmail.com",
-            googleName = "Security Test",
-            pass = "correctPassword123",
-            isRegisterMode = true,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        assertEquals(true, successResult)
-        assertNull(errorResult)
-
-        // Logout
-        viewModel.logout()
-        assertEquals(false, viewModel.isUserLoggedIn.value)
-
-        // 2. Attempt Google Sign In with WRONG password
-        successResult = false
-        errorResult = null
-        viewModel.loginOrRegisterPassengerWithGoogle(
-            googleEmail = "security.test@gmail.com",
-            googleName = "Security Test",
-            pass = "wrongPassword999",
-            isRegisterMode = false,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        // Must be rejected!
-        assertEquals(false, successResult)
-        assertEquals(false, viewModel.isUserLoggedIn.value)
-        assertEquals("Incorrect password. Please check your password and try again.", errorResult)
-
-        // 3. Attempt Google Sign In with CORRECT password
-        successResult = false
-        errorResult = null
-        viewModel.loginOrRegisterPassengerWithGoogle(
-            googleEmail = "security.test@gmail.com",
-            googleName = "Security Test",
-            pass = "correctPassword123",
-            isRegisterMode = false,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        // Must succeed!
-        assertEquals(true, successResult)
-        assertEquals(true, viewModel.isUserLoggedIn.value)
-        assertNull(errorResult)
+        for (password in listOf("correctPassword123", "wrongPassword999")) {
+            var success = false
+            var error: String? = null
+            viewModel.loginOrRegisterPassengerWithGoogle("security.test@gmail.com", "Test", password, false,
+                { success = true }, { error = it })
+            assertEquals(false, success)
+            assertNotNull(error)
+        }
     }
 
     @Test
     fun testGoogleSignInRejectsUnregisteredAccountInSignInMode() {
         val viewModel = WayGoViewModel(repository)
-        var successResult = false
-        var errorResult: String? = null
-
-        viewModel.loginOrRegisterPassengerWithGoogle(
-            googleEmail = "never.registered@gmail.com",
-            googleName = "Never Registered",
-            pass = "someRandomPassword123",
-            isRegisterMode = false,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        // Must be rejected!
-        assertEquals(false, successResult)
+        var success = false
+        var error: String? = null
+        viewModel.loginOrRegisterPassengerWithGoogle("never.registered@gmail.com", "Test", "password", false,
+            { success = true }, { error = it })
+        assertEquals(false, success)
+        assertNotNull(error)
         assertEquals(false, viewModel.isUserLoggedIn.value)
-        assertNotNull(errorResult)
-        assertEquals(true, errorResult?.contains("No account found", ignoreCase = true) == true)
     }
 
     @Test
     fun testDriverGoogleSignInRejectsWrongPassword() {
         val viewModel = WayGoViewModel(repository)
-        var successResult = false
-        var errorResult: String? = null
-
-        // Register driver
-        viewModel.loginOrRegisterDriverWithGoogle(
-            googleEmail = "driver.security@gmail.com",
-            googleName = "Driver Security",
-            pass = "driverPass123",
-            vehicleType = "CAR",
-            vehiclePlate = "BJL 1122 X",
-            licenseNum = "GAM-DL-7788",
-            isRegisterMode = true,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        assertEquals(true, successResult)
-        assertNull(errorResult)
-
-        // Logout
-        viewModel.logout()
+        var success = false
+        var error: String? = null
+        viewModel.loginOrRegisterDriverWithGoogle("driver@gmail.com", "Driver", "password", "CAR", "PLATE", "LICENSE", true,
+            { success = true }, { error = it })
+        assertEquals(false, success)
+        assertNotNull(error)
         assertEquals(false, viewModel.isDriverLoggedIn.value)
-
-        // Attempt driver sign-in with wrong password
-        successResult = false
-        errorResult = null
-        viewModel.loginOrRegisterDriverWithGoogle(
-            googleEmail = "driver.security@gmail.com",
-            googleName = "Driver Security",
-            pass = "wrongDriverPass999",
-            vehicleType = "CAR",
-            vehiclePlate = "BJL 1122 X",
-            licenseNum = "GAM-DL-7788",
-            isRegisterMode = false,
-            onSuccess = { successResult = true },
-            onError = { err -> errorResult = err }
-        )
-        // Must be rejected!
-        assertEquals(false, successResult)
-        assertEquals(false, viewModel.isDriverLoggedIn.value)
-        assertEquals("Incorrect password. Please check your password and try again.", errorResult)
     }
 
     @Test
     fun testRejectWrongPasswordWhenMfaDisabled() {
-        var successCalled = false
-        var errorResult: String? = null
-
-        // Register user with specific password
-        FirebaseAuthManager.createUserWithEmail("testuser@waygo.com", "correctPass99", {
-            successCalled = true
-        }, { err ->
-            errorResult = err
-        })
-        assertEquals(true, successCalled)
-
-        // Attempt sign-in with wrong password
-        successCalled = false
-        errorResult = null
-        FirebaseAuthManager.signInWithEmail("testuser@waygo.com", "wrongPassword", {
-            successCalled = true
-        }, { err ->
-            errorResult = err
-        })
-        assertEquals(false, successCalled)
-        assertNotNull(errorResult)
-        assertEquals("Incorrect password. Please check your password and try again.", errorResult)
-
-        // Attempt sign-in with correct password
-        successCalled = false
-        errorResult = null
-        FirebaseAuthManager.signInWithEmail("testuser@waygo.com", "correctPass99", {
-            successCalled = true
-        }, { err ->
-            errorResult = err
-        })
-        assertEquals(true, successCalled)
-        assertNull(errorResult)
+        var success = false
+        var error: String? = null
+        FirebaseAuthManager.createUserWithEmail("user@example.com", "correctPass99", { success = true }, { error = it })
+        assertEquals(false, success)
+        assertNotNull(error)
+        FirebaseAuthManager.signInWithEmail("user@example.com", "correctPass99", { success = true }, { error = it })
+        assertEquals(false, success)
+        assertNotNull(error)
     }
 
     @Test
     fun testGoogleDirectAuthWithoutMfa() {
-        var signedIn = false
-        var errorResult: String? = null
-
-        FirebaseAuthManager.signInWithEmail(
-            email = "davidotu@mixxd.org",
-            pass = "pass123",
-            onSuccess = { signedIn = true },
-            onError = { err -> errorResult = err }
-        )
-        assertEquals(true, signedIn)
-        assertNull(errorResult)
+        var success = false
+        var error: String? = null
+        FirebaseAuthManager.signInWithGoogleIdToken("forged.payload.signature", { _, _, _ -> success = true }, { error = it })
+        assertEquals(false, success)
+        assertNotNull(error)
+        for (email in listOf("admin@attacker.com", "support@waygo.gm", "ops@waygo.com")) {
+            assertEquals("PASSENGER", FirebaseAuthManager.determineRoleFromClaims(email, null))
+            assertEquals("PASSENGER", FirebaseAuthManager.determineRoleFromClaims(email, mapOf("roles" to listOf("NOT_ADMIN"))))
+        }
+        assertEquals("ADMIN", FirebaseAuthManager.determineRoleFromClaims(null, mapOf("role" to "ADMIN")))
     }
 
     @Test
@@ -776,21 +615,13 @@ class ExampleRobolectricTest {
             tripTxRef = txRef
         )
 
-        assertNotNull(checkoutUrl)
-        assertEquals(true, checkoutUrl?.contains("tx_ref=$txRef") == true)
-        assertEquals(true, (checkoutUrl?.contains("standard-checkout-redirect.waygo.com") == true) || (checkoutUrl?.contains("stripe.com") == true))
+        assertNull(checkoutUrl) // No simulated checkout success without a trusted backend.
     }
 
     @Test
     fun testFlutterwavePaymentPayloadGeneration() = runBlocking {
-        // Test Flutterwave secret key fallback and transaction ref format
-        val secretKey = FlutterwaveManager.secretKey
-        assertNotNull(secretKey)
-        assertEquals(true, secretKey.isNotBlank())
-
-        val publicKey = FlutterwaveManager.publicKey
-        assertNotNull(publicKey)
-        assertEquals(true, publicKey.isNotBlank())
+        assertNull(FlutterwaveManager.initiatePayment(350.0, "rider@example.com", "Rider", "", "trip1"))
+        assertNull(FlutterwaveManager.verifyPayment(123))
     }
 
     @Test
@@ -833,42 +664,20 @@ class ExampleRobolectricTest {
 
     @Test
     fun testPassengerAndDriverAuthLifecycle() {
-        var createSuccess = false
-        var loginSuccess = false
-        var errorMsg: String? = null
-
-        // 1. Register new Passenger
-        val testEmail = "passenger_${System.currentTimeMillis()}@waygo.gm"
-        val testPass = "SecurePass2026!"
-        FirebaseAuthManager.createUserWithEmail(
-            email = testEmail,
-            pass = testPass,
-            onSuccess = { createSuccess = true },
-            onError = { errorMsg = it }
-        )
-        assertEquals(true, createSuccess)
-        assertNull(errorMsg)
-
-        // 2. Sign In newly created Passenger
-        FirebaseAuthManager.signInWithEmail(
-            email = testEmail,
-            pass = testPass,
-            onSuccess = { loginSuccess = true },
-            onError = { errorMsg = it }
-        )
-        assertEquals(true, loginSuccess)
-        assertNull(errorMsg)
-
-        // 3. Verify user is saved in persistent credential store
-        val isRegistered = FirebaseAuthManager.isUserRegistered(testEmail)
-        assertEquals(true, isRegistered)
-        val storedPass = FirebaseAuthManager.getStoredPassword(testEmail)
-        assertEquals(testPass, storedPass)
-
-        // 4. Sign Out
-        FirebaseAuthManager.signOut()
-        val userAfterSignOut = FirebaseAuthManager.getCurrentUser()
-        assertNull(userAfterSignOut)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("waygo_user_creds_v2", Context.MODE_PRIVATE)
+        prefs.edit().putString("pwd_user@example.com", "old-secret").commit()
+        FirebaseAuthManager.init(context)
+        assertEquals(true, prefs.all.isEmpty())
+        FirebaseAuthManager.saveLocalCredentials("user@example.com", "new-secret")
+        assertNull(FirebaseAuthManager.getStoredPassword("user@example.com"))
+        assertEquals(true, prefs.all.isEmpty())
+        val viewModel = WayGoViewModel(repository)
+        for (code in listOf("123456", "849201", "000000", "777777")) {
+            assertEquals(false, viewModel.confirmAccountVerification(code))
+        }
+        assertEquals(false, viewModel.unlockAdminPortal("admin123"))
+        assertEquals(false, viewModel.unlockAdminPortal("WAYGO-ADMIN-2026"))
     }
 
     @Test

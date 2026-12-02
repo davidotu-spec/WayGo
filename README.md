@@ -59,3 +59,9 @@ Sync the Gradle files and run the app on an emulator or physical Android device.
 
 📄 License
 This project is open source and available under the MIT License.
+
+## Security
+
+See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) for the source review, test results,
+production rollout requirements, and functionality restricted pending a trusted backend.
+Run `npm ci --ignore-scripts && npm run test:security` to verify Firestore access rules locally.

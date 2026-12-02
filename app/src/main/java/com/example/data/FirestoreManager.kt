@@ -93,7 +93,8 @@ object FirestoreManager {
         role: String = "PASSENGER",
         onComplete: (Boolean) -> Unit = {}
     ) {
-        val cleanUid = userId.ifBlank { FirebaseAuthManager.getCurrentUser()?.uid ?: "current_passenger" }
+        val cleanUid = FirebaseAuthManager.getCurrentUser()?.uid
+        if (cleanUid == null) { onComplete(false); return }
         val userData = hashMapOf<String, Any?>(
             "uid" to cleanUid,
             "displayName" to displayName,
@@ -103,7 +104,6 @@ object FirestoreManager {
             "email" to email,
             "photoUri" to photoUri,
             "photoUrl" to photoUri,
-            "role" to role,
             "updatedAt" to System.currentTimeMillis()
         )
 
@@ -538,10 +538,12 @@ object FirestoreManager {
         msg: ChatMessage,
         onComplete: (Boolean) -> Unit
     ) {
+        val uid = FirebaseAuthManager.getCurrentUser()?.uid
+        if (uid == null) { onComplete(false); return }
         val db = firestore
         if (db == null) {
             Log.w(TAG, "Unconfigured Firestore. Message simulated locally.")
-            onComplete(true)
+            onComplete(false)
             return
         }
 
@@ -549,7 +551,7 @@ object FirestoreManager {
             val msgData = hashMapOf(
                 "id" to msg.id,
                 "tripId" to msg.tripId,
-                "senderId" to msg.senderId,
+                "senderId" to uid,
                 "senderName" to msg.senderName,
                 "senderRole" to msg.senderRole,
                 "message" to msg.message,

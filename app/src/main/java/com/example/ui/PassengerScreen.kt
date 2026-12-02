@@ -6858,6 +6858,9 @@ fun StripeCheckoutDialog(
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT
                             )
                             settings.apply {
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
                                 useWideViewPort = true
@@ -6874,29 +6877,14 @@ fun StripeCheckoutDialog(
                                     super.onPageFinished(view, url)
                                     progress = 1.0f
                                     
-                                    // Handle success redirect checking
-                                    if (url != null && url.contains("standard-checkout-redirect.waygo.com")) {
-                                        val uri = android.net.Uri.parse(url)
-                                        val status = uri.getQueryParameter("status")
-                                        val txRef = uri.getQueryParameter("tx_ref") ?: "st_tx_ref_" + System.currentTimeMillis()
-                                        val transactionId = uri.getQueryParameter("transaction_id") ?: "ch_stripe_12345"
-
-                                        if (status == "successful" || status == "completed" || url.contains("status=successful")) {
-                                            onPaymentSuccess(txRef, transactionId)
-                                        } else {
-                                            onPaymentSuccess(txRef, transactionId)
-                                        }
-                                    }
+                                    // Redirect URLs are untrusted. Only a verified backend/webhook may mark a ride paid.
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
-                                    val url = request?.url?.toString() ?: ""
-                                    if (url.contains("standard-checkout-redirect.waygo.com")) {
-                                        val uri = android.net.Uri.parse(url)
-                                        val status = uri.getQueryParameter("status")
-                                        val txRef = uri.getQueryParameter("tx_ref") ?: "st_tx_ref_" + System.currentTimeMillis()
-                                        val transactionId = uri.getQueryParameter("transaction_id") ?: "ch_stripe_12345"
-                                        onPaymentSuccess(txRef, transactionId)
+                                    val uri = request?.url ?: return true
+                                    if (uri.scheme != "https") return true
+                                    if (uri.host == "standard-checkout-redirect.waygo.com") {
+                                        onCancel()
                                         return true
                                     }
                                     return false
