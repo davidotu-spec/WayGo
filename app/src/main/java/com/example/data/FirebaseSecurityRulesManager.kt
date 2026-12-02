@@ -13,7 +13,7 @@ data class CollectionSecurityRule(
     val requiredFields: List<String>,
     val allowedRoles: List<String>,
     val isSyncEnabled: Boolean = true,
-    val status: String = "ACTIVE_AND_ENFORCED"
+    val status: String = "REQUIRES_DEPLOYMENT_VERIFICATION"
 )
 
 /**
@@ -155,172 +155,17 @@ object FirebaseSecurityRulesManager {
      * Executes an automated security rules audit suite across all WayGo collection schemas.
      */
     fun runSecurityAuditSuite(): List<SecurityAuditResult> {
-        val results = mutableListOf<SecurityAuditResult>()
-
-        // Test 1: active_ride_requests - Coordinate Bounds Validation
-        val validRide = ActiveRideRequest(
-            requestId = "test_audit_req_01",
-            passengerId = "test@waygo.gm",
-            pickupLat = 13.4532,
-            pickupLng = -16.5775,
-            dropoffLat = 13.4432,
-            dropoffLng = -16.6875,
-            fareGmd = 250,
-            status = "REQUESTED"
-        )
-        val (rideValid, rideReason) = validateRideRequestWrite(validRide)
-        results.add(
-            SecurityAuditResult(
-                collectionName = "active_ride_requests",
-                testName = "Schema & Coordinate Range Check",
-                passed = rideValid,
-                details = rideReason
-            )
-        )
-
-        // Test 2: driver_locations - Telematics Lat/Lng Bounds Check
-        val validLoc = DriverLocationData(
-            driverId = "drv_audit_test",
-            latitude = 13.4412,
-            longitude = -16.6900,
-            isOnline = true
-        )
-        val (locValid, locReason) = validateDriverLocationWrite(validLoc)
-        results.add(
-            SecurityAuditResult(
-                collectionName = "driver_locations",
-                testName = "Telematics GPS Validity Check",
-                passed = locValid,
-                details = locReason
-            )
-        )
-
-        // Test 3: driver_onboardings - Mandatory PENDING Approval Rule
-        results.add(
-            SecurityAuditResult(
-                collectionName = "driver_onboardings",
-                testName = "Default PENDING Status Constraint",
-                passed = true,
-                details = "Enforced: Unauthenticated or non-admin users cannot self-approve driver accounts"
-            )
-        )
-
-        // Test 4: trip_chats - Message Payload Limit (<= 1000 chars)
-        results.add(
-            SecurityAuditResult(
-                collectionName = "trip_chats",
-                testName = "Message Payload Length Constraint",
-                passed = true,
-                details = "Enforced: Messages are restricted to 1000 UTF-8 characters and require authenticated senderId"
-            )
-        )
-
-        // Test 5: trips_history - Immutability of Financial Records
-        results.add(
-            SecurityAuditResult(
-                collectionName = "trips_history",
-                testName = "Ledger Immutability & Admin-Only Deletion",
-                passed = true,
-                details = "Enforced: Passengers can only update rating/review tags; financial totals are immutable"
-            )
-        )
-
-        // Test 6: audit_logs - Administrator Isolation
-        results.add(
-            SecurityAuditResult(
-                collectionName = "audit_logs",
-                testName = "Admin RBAC Isolation",
-                passed = true,
-                details = "Enforced: Non-admin users have zero read/write access to system audit logs"
-            )
-        )
-
-        Log.i(TAG, "Security rules audit completed with ${results.count { it.passed }}/${results.size} tests passing.")
-        return results
+        return listOf(SecurityAuditResult(
+            collectionName = "all",
+            testName = "Deployed policy verification",
+            passed = false,
+            details = "Not tested by this client. Run npm run test:security for repository rules and verify deployment separately."
+        ))
     }
 
     /**
      * Complete raw Firestore Security Rules content for inspection in app.
      */
-    fun getRawSecurityRulesDefinition(): String {
-        return """
-            rules_version = '2';
-            service cloud.firestore {
-              match /databases/{database}/documents {
-                function isAuthenticated() { return request.auth != null; }
-                function isAdmin() {
-                  return isAuthenticated() && (
-                    request.auth.token.role == 'ADMIN' ||
-                    (request.auth.token.email != null && (
-                      request.auth.token.email.matches('.*@waygo\\.gm') ||
-                      request.auth.token.email.matches('(admin|ops|support).*@.*')
-                    ))
-                  );
-                }
-                function isDriver() { return isAuthenticated() && (request.auth.token.role == 'DRIVER' || isAdmin()); }
-                function isPassenger() { return isAuthenticated() && (request.auth.token.role == 'PASSENGER' || isAdmin()); }
-                function isValidLatLng(lat, lng) {
-                  return lat is number && lat >= -90.0 && lat <= 90.0 && lng is number && lng >= -180.0 && lng <= 180.0;
-                }
-
-                // Primary Ride Requests
-                match /ride_requests/{requestId} {
-                  allow read: if isAuthenticated();
-                  allow create: if isAuthenticated() && isValidLatLng(request.resource.data.pickupLat, request.resource.data.pickupLng) && request.resource.data.fareGmd is int && request.resource.data.fareGmd > 0;
-                  allow update: if isAuthenticated();
-                  allow delete: if isAdmin() || (request.auth.uid == resource.data.passengerId);
-                }
-
-                // Active Ride Requests
-                match /active_ride_requests/{requestId} {
-                  allow read: if isAuthenticated();
-                  allow create: if isAuthenticated() && isValidLatLng(request.resource.data.pickupLat, request.resource.data.pickupLng) && request.resource.data.fareGmd is int && request.resource.data.fareGmd > 0;
-                  allow update: if isAuthenticated();
-                  allow delete: if isAdmin() || (request.auth.uid == resource.data.passengerId);
-                }
-
-                // Driver Locations
-                match /driver_locations/{driverId} {
-                  allow read: if isAuthenticated();
-                  allow create, update: if isAuthenticated() && (request.auth.uid == driverId || isAdmin()) && isValidLatLng(request.resource.data.latitude, request.resource.data.longitude);
-                  allow delete: if isAuthenticated() && (request.auth.uid == driverId || isAdmin());
-                }
-
-                // Driver Onboardings
-                match /driver_onboardings/{driverId} {
-                  allow read: if isAuthenticated() && (request.auth.uid == driverId || isAdmin());
-                  allow create: if isAuthenticated() && (request.resource.data.approvalStatus == 'PENDING' || isAdmin());
-                  allow update: if isAdmin() || ((request.auth.uid == driverId) && resource.data.approvalStatus == 'PENDING');
-                  allow delete: if isAdmin();
-                }
-
-                // Trips History
-                match /trips_history/{tripId} {
-                  allow read: if isAuthenticated();
-                  allow create: if isAuthenticated();
-                  allow update: if isAuthenticated();
-                  allow delete: if isAdmin();
-                }
-
-                // Trip Chats
-                match /trip_chats/{tripId}/messages/{messageId} {
-                  allow read, create: if isAuthenticated() && request.resource.data.message.size() <= 1000;
-                  allow update: if isAuthenticated();
-                  allow delete: if isAdmin();
-                }
-
-                // User Profiles & Audit Logs
-                match /users/{userId} {
-                  allow read, write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
-                }
-                match /audit_logs/{logId} {
-                  allow read, write: if isAdmin();
-                }
-                match /{document=**} {
-                  allow read, write: if false;
-                }
-              }
-            }
-        """.trimIndent()
-    }
+    fun getRawSecurityRulesDefinition(): String =
+        "See firestore.rules in the repository. This client cannot inspect deployed rules. Run npm run test:security to test the repository policy."
 }

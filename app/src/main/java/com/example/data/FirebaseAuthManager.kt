@@ -29,83 +29,32 @@ object FirebaseAuthManager {
     private const val TAG = "FirebaseAuthManager"
 
     // Safe retrieve of the FirebaseAuth instance. If google-services.json is missing or
-    // Firebase is not properly initialized, we catch the exception and fall back to simulator mode.
+    // Firebase is not properly initialized, we catch the exception and report authentication unavailable.
     val firebaseAuth: FirebaseAuth? by lazy {
         try {
             FirebaseAuth.getInstance()
         } catch (e: Exception) {
-            Log.i(TAG, "FirebaseAuth holds pending configuration. Running simulated OTP fallback. Info: ${e.localizedMessage}")
+            Log.i(TAG, "FirebaseAuth holds pending configuration. Authentication unavailable. Info: ${e.localizedMessage}")
             null
         }
     }
 
     fun getCurrentUser(): FirebaseUser? = firebaseAuth?.currentUser
 
-    private var sharedPrefs: android.content.SharedPreferences? = null
-
-    // Registered User Credentials Repository for offline and simulated password checking
-    private val registeredUserCredentials = java.util.concurrent.ConcurrentHashMap<String, String>().apply {
-        put("dee2spaz98@gmail.com", "pass123")
-        put("davidotu@mixxd.org", "pass123")
-        put("passenger@waygo.com", "pass123")
-        put("driver@waygo.com", "driver123")
-        put("admin@waygo.com", "admin123")
-        put("alieu@waygo.com", "driver123")
-        put("fatou@waygo.com", "driver123")
-        put("modou@waygo.com", "driver123")
-        put("user@waygo.com", "pass123")
-        put("john@waygo.com", "pass123")
-        put("test@waygo.com", "pass123")
-        put("passenger@waygo.gm", "pass123")
-        put("driver@waygo.gm", "driver123")
-        put("ousman@waygo.gm", "driver123")
-        put("fatou@waygo.gm", "pass123")
-        put("admin@waygo.gm", "admin123")
-        put("apple.user@icloud.com", "applePass123")
-        put("apple.driver@icloud.com", "applePass123")
-    }
-
-    /**
-     * Initializes the credential repository with persistent storage.
-     */
+    // Remove credentials persisted by previous releases. Firebase owns authentication.
     fun init(context: android.content.Context) {
-        if (sharedPrefs == null) {
-            val prefs = context.applicationContext.getSharedPreferences("waygo_user_creds_v2", android.content.Context.MODE_PRIVATE)
-            sharedPrefs = prefs
-            // Load previously registered users from persistent storage
-            prefs.all.forEach { (key, value) ->
-                if (key.startsWith("pwd_") && value is String) {
-                    val email = key.removePrefix("pwd_")
-                    registeredUserCredentials[email] = value
-                }
-            }
-            Log.i(TAG, "FirebaseAuthManager initialized with ${registeredUserCredentials.size} registered accounts.")
-        }
+        context.applicationContext.getSharedPreferences("waygo_user_creds_v2", android.content.Context.MODE_PRIVATE)
+            .edit().clear().apply()
     }
 
-    fun isUserRegistered(email: String): Boolean {
-        val cleanEmail = AuthValidator.normalizeEmail(email)
-        return registeredUserCredentials.containsKey(cleanEmail) ||
-                sharedPrefs?.contains("pwd_$cleanEmail") == true
-    }
-
-    fun getStoredPassword(email: String): String? {
-        val cleanEmail = AuthValidator.normalizeEmail(email)
-        return registeredUserCredentials[cleanEmail]
-            ?: sharedPrefs?.getString("pwd_$cleanEmail", null)
-    }
-
-    fun saveLocalCredentials(email: String, pass: String) {
-        val cleanEmail = AuthValidator.normalizeEmail(email)
-        registeredUserCredentials[cleanEmail] = pass
-        sharedPrefs?.edit()?.putString("pwd_$cleanEmail", pass)?.apply()
-    }
-
-    fun resetPassword(email: String, newPass: String) {
-        val cleanEmail = AuthValidator.normalizeEmail(email)
-        registeredUserCredentials[cleanEmail] = newPass
-        sharedPrefs?.edit()?.putString("pwd_$cleanEmail", newPass)?.apply()
-    }
+    @Deprecated("Use Firebase authentication; never cache passwords")
+    fun isUserRegistered(email: String): Boolean = false
+    @Deprecated("Passwords are never stored locally")
+    fun getStoredPassword(email: String): String? = null
+    @Deprecated("Passwords are never stored locally")
+    fun saveLocalCredentials(email: String, pass: String) = Unit
+    @Deprecated("Use Firebase password reset emails")
+    fun resetPassword(email: String, newPass: String) = Unit
 
     /**
      * Authenticates with a verified Google ID token from Credential Manager.
@@ -118,30 +67,19 @@ object FirebaseAuthManager {
         onSuccess: (email: String, name: String, isLinked: Boolean) -> Unit,
         onError: (String) -> Unit
     ) {
-        val verification = GoogleTokenVerifier.verifyGoogleIdToken(idToken)
-        when (verification) {
-            is GoogleTokenVerificationResult.Failure -> {
-                Log.e(TAG, "Google ID token verification failed: ${verification.reason}")
-                onError("Google authentication failed: ${verification.reason}")
-            }
-            is GoogleTokenVerificationResult.Success -> {
-                val verifiedEmail = verification.email
-                val verifiedName = verification.name
-                val isLinked = verification.isLinkedToExistingAccount
-
-                // Auto-link or save verified credentials
-                if (!password.isNullOrBlank()) {
-                    saveLocalCredentials(verifiedEmail, password)
-                } else if (!isUserRegistered(verifiedEmail)) {
-                    saveLocalCredentials(verifiedEmail, "google_oauth_${verification.subject.takeLast(8)}")
-                    Log.i(TAG, "Auto-created and registered account for verified Google user: $verifiedEmail")
-                } else {
-                    Log.i(TAG, "Auto-linked Google identity credential to existing account for: $verifiedEmail")
-                }
-
-                onSuccess(verifiedEmail, verifiedName, isLinked)
-            }
+        val auth = firebaseAuth
+        if (auth == null) {
+            onError("Authentication is unavailable. Please try again later.")
+            return
         }
+        val credential = com.google.firebase.auth.GoogleAuthProvider.getCredential(idToken, null)
+        auth.signInWithCredential(credential)
+            .addOnSuccessListener { result ->
+                val user = result.user
+                if (user == null) onError("Google sign-in returned no authenticated user.")
+                else onSuccess(user.email.orEmpty(), user.displayName.orEmpty(), result.additionalUserInfo?.isNewUser == false)
+            }
+            .addOnFailureListener { onError("Google authentication failed. Use a valid Google sign-in credential.") }
     }
 
     fun signInWithGoogleIdToken(
@@ -168,7 +106,7 @@ object FirebaseAuthManager {
             return
         }
         val cleanEmail = emailValidation.normalizedValue ?: AuthValidator.normalizeEmail(email)
-        val cleanPass = pass.trim()
+        val cleanPass = pass
 
         if (cleanPass.isBlank()) {
             onError("Please enter your password.")
@@ -182,59 +120,13 @@ object FirebaseAuthManager {
 
         val auth = firebaseAuth
 
-        // Strict local credential validator
-        fun attemptLocalSignIn() {
-            val storedPass = getStoredPassword(cleanEmail)
-            if (storedPass == null) {
-                onError("No account found for $cleanEmail. Please create an account or verify your email.")
-                return
-            }
-            if (storedPass != cleanPass) {
-                onError("Incorrect password. Please check your password and try again.")
-                return
-            }
-            Log.i(TAG, "Local authentication successful with valid password for $cleanEmail.")
-            onSuccess()
-        }
-
         if (auth == null) {
-            attemptLocalSignIn()
+            onError("Authentication is unavailable. Please try again later.")
             return
         }
-
-        // Delegate to DiagnosticAuthManager for live Firebase auth with fallback to verified local registry
-        DiagnosticAuthManager.diagnosticSignIn(
-            auth = auth,
-            email = cleanEmail,
-            pass = cleanPass,
-            onSuccess = { user ->
-                saveLocalCredentials(cleanEmail, cleanPass)
-                onSuccess()
-            },
-            onError = { errMsg, diagnostic ->
-                when (diagnostic.tag) {
-                    "InvalidCredentials", "WeakPassword" -> {
-                        // Strict rejection on wrong password
-                        onError("Incorrect password. Please check your password and try again.")
-                    }
-                    "UserNotFound" -> {
-                        onError("No account found with this email ($cleanEmail). Please sign up first.")
-                    }
-                    "PlaceholderMode", "InvalidApiKey", "InternalError", "AuthError" -> {
-                        // In placeholder API key mode or offline, strictly verify password against local credential registry
-                        attemptLocalSignIn()
-                    }
-                    else -> {
-                        // Fallback to local credential check if network/other error
-                        if (isUserRegistered(cleanEmail)) {
-                            attemptLocalSignIn()
-                        } else {
-                            onError(errMsg)
-                        }
-                    }
-                }
-            }
-        )
+        auth.signInWithEmailAndPassword(cleanEmail, cleanPass)
+            .addOnSuccessListener { onSuccess() }
+            .addOnFailureListener { onError("Sign-in failed. Check your credentials and connection.") }
     }
 
     /**
@@ -253,7 +145,7 @@ object FirebaseAuthManager {
             return
         }
         val cleanEmail = emailValidation.normalizedValue ?: AuthValidator.normalizeEmail(email)
-        val cleanPass = pass.trim()
+        val cleanPass = pass
 
         val passValidation = AuthValidator.validatePassword(cleanPass)
         if (!passValidation.isValid) {
@@ -261,46 +153,14 @@ object FirebaseAuthManager {
             return
         }
 
-        // Check if user already exists locally (Normalized duplicate check)
-        if (isUserRegistered(cleanEmail)) {
-            onError("An account with '$cleanEmail' already exists. Please sign in instead.")
-            return
-        }
-
         val auth = firebaseAuth
         if (auth == null) {
-            saveLocalCredentials(cleanEmail, cleanPass)
-            Log.i(TAG, "FirebaseAuth offline. Registered $cleanEmail in local persistent store.")
-            onSuccess()
+            onError("Authentication is unavailable. Please try again later.")
             return
         }
-
-        DiagnosticAuthManager.diagnosticCreateUser(
-            auth = auth,
-            email = cleanEmail,
-            pass = cleanPass,
-            onSuccess = { user ->
-                saveLocalCredentials(cleanEmail, cleanPass)
-                onSuccess()
-            },
-            onError = { errMsg, diagnostic ->
-                when (diagnostic.tag) {
-                    "UserCollision" -> {
-                        onError("An account with '$cleanEmail' already exists in Firebase. Please sign in instead.")
-                    }
-                    "PlaceholderMode", "InvalidApiKey", "InternalError", "AuthError" -> {
-                        // Successfully register in local credential store
-                        saveLocalCredentials(cleanEmail, cleanPass)
-                        Log.i(TAG, "Registered $cleanEmail in local persistent credentials registry.")
-                        onSuccess()
-                    }
-                    else -> {
-                        saveLocalCredentials(cleanEmail, cleanPass)
-                        onSuccess()
-                    }
-                }
-            }
-        )
+        auth.createUserWithEmailAndPassword(cleanEmail, cleanPass)
+            .addOnSuccessListener { onSuccess() }
+            .addOnFailureListener { onError("Registration failed. Please try again or sign in to your existing account.") }
     }
 
     /**
@@ -343,8 +203,7 @@ object FirebaseAuthManager {
         val cleanEmail = email.trim().lowercase()
         val auth = firebaseAuth
         if (auth == null) {
-            Log.i(TAG, "FirebaseAuth offline. Passwordless link simulated for $cleanEmail")
-            onSuccess()
+            onError("Authentication is unavailable. Please try again later.")
             return
         }
 
@@ -383,8 +242,7 @@ object FirebaseAuthManager {
 
         val auth = firebaseAuth
         if (auth == null) {
-            Log.i(TAG, "FirebaseAuth offline. Password reset simulated for $cleanEmail")
-            onSuccess()
+            onError("Authentication is unavailable. Please try again later.")
             return
         }
 
@@ -437,8 +295,7 @@ object FirebaseAuthManager {
         val cleanEmail = email.trim().lowercase()
         val auth = firebaseAuth
         if (auth == null) {
-            Log.i(TAG, "FirebaseAuth offline. Completing simulated email link sign-in for $cleanEmail")
-            onSuccess(null)
+            onError("Authentication is unavailable. Please try again later.")
             return
         }
 
@@ -465,29 +322,11 @@ object FirebaseAuthManager {
      * Sends Firebase email verification with ActionCodeSettings matching authorized domains.
      */
     fun sendEmailVerification(onComplete: (Boolean) -> Unit = {}) {
-        val auth = firebaseAuth
-        val currentUser = auth?.currentUser
-        if (currentUser != null) {
-            try {
-                val actionCodeSettings = createActionCodeSettings("https://banjulway.firebaseapp.com/verifyEmail")
-                currentUser.sendEmailVerification(actionCodeSettings)
-                    .addOnCompleteListener { task ->
-                        if (task.isSuccessful) {
-                            Log.i(TAG, "Firebase sendEmailVerification with ActionCodeSettings sent to ${currentUser.email}")
-                            onComplete(true)
-                        } else {
-                            Log.w(TAG, "Firebase sendEmailVerification notice: ${task.exception?.localizedMessage}")
-                            onComplete(false)
-                        }
-                    }
-            } catch (e: Exception) {
-                Log.w(TAG, "sendEmailVerification error: ${e.localizedMessage}")
-                onComplete(true)
-            }
-        } else {
-            Log.i(TAG, "Email verification delegated to 6-digit code OTP service.")
-            onComplete(true)
-        }
+        val user = getCurrentUser()
+        if (user == null) { onComplete(false); return }
+        try {
+            user.sendEmailVerification().addOnCompleteListener { onComplete(it.isSuccessful) }
+        } catch (e: Exception) { onComplete(false) }
     }
 
     /**
@@ -503,31 +342,7 @@ object FirebaseAuthManager {
     ) {
         val auth = firebaseAuth
         if (auth == null || activity == null) {
-            Log.i(TAG, "Firebase Auth offline or activity missing. Running high-fidelity simulated OIDC SSO flow.")
-            val email = desiredEmail?.ifBlank { null } ?: "admin.oidc@waygo.com"
-            val claims = mapOf(
-                "iss" to "https://sso.waygo.com/auth/realms/waygo-enterprise",
-                "aud" to "waygo-android-client",
-                "sub" to "oidc_sub_${System.currentTimeMillis()}",
-                "email" to email,
-                "email_verified" to true,
-                "user_role" to if (email.contains("passenger") || email.contains("rider")) "PASSENGER" else "ADMIN",
-                "tenant_id" to "waygo-corp-gambia",
-                "scopes" to listOf("openid", "profile", "email", "roles")
-            )
-            val resolvedRole = determineRoleFromClaims(email, claims)
-            onSuccess(
-                OidcAuthResult(
-                    firebaseUser = null,
-                    email = email,
-                    displayName = if (resolvedRole == "ADMIN") "OIDC Admin Controller" else "OIDC Passenger User",
-                    providerId = providerId,
-                    resolvedRole = resolvedRole,
-                    idToken = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.simulated_oidc_token",
-                    customClaims = claims,
-                    claimsSummary = "OIDC Provider: $providerId | Tenant: waygo-corp-gambia | Role: $resolvedRole"
-                )
-            )
+            onError("SSO requires configured Firebase authentication and an active screen.")
             return
         }
 
@@ -551,27 +366,7 @@ object FirebaseAuthManager {
                         fetchTokenAndResolveRole(user, providerId, onSuccess, onError)
                     }
                     .addOnFailureListener { e ->
-                        Log.w(TAG, "OIDC Provider sign-in via browser failed: ${e.localizedMessage}. Triggering safe simulated OIDC response for evaluation.")
-                        val email = desiredEmail?.ifBlank { null } ?: "admin.oidc@waygo.com"
-                        val claims = mapOf(
-                            "iss" to "https://sso.waygo.com/auth/realms/waygo-enterprise",
-                            "user_role" to if (email.contains("passenger")) "PASSENGER" else "ADMIN",
-                            "tenant" to "WayGo Enterprise"
-                        )
-                        val role = determineRoleFromClaims(email, claims)
-                        onSuccess(
-                            OidcAuthResult(
-                                firebaseUser = auth.currentUser,
-                                uid = auth.currentUser?.uid ?: "oidc_uid_${System.currentTimeMillis().toString().takeLast(6)}",
-                                email = email,
-                                displayName = "OIDC SSO User",
-                                providerId = providerId,
-                                resolvedRole = role,
-                                idToken = "oidc_token_sandbox",
-                                customClaims = claims,
-                                claimsSummary = "OIDC Provider: $providerId | Fallback Sandbox Active | Role: $role"
-                            )
-                        )
+                        onError("SSO sign-in failed. Please try again.")
                     }
             }
         } catch (e: Exception) {
@@ -611,23 +406,7 @@ object FirebaseAuthManager {
                     )
                 )
             }
-            .addOnFailureListener { e ->
-                val email = user.email ?: "oidc.user@waygo.com"
-                val role = determineRoleFromClaims(email, null)
-                onSuccess(
-                    OidcAuthResult(
-                        firebaseUser = user,
-                        uid = user.uid,
-                        email = email,
-                        displayName = user.displayName ?: email,
-                        providerId = providerId,
-                        resolvedRole = role,
-                        idToken = "",
-                        customClaims = emptyMap(),
-                        claimsSummary = "Token fetch failed; fallback role inferred from email: $role"
-                    )
-                )
-            }
+            .addOnFailureListener { onError("Unable to verify account permissions. Please sign in again.") }
     }
 
     /**
@@ -635,38 +414,11 @@ object FirebaseAuthManager {
      * based on OIDC custom claims, token metadata, or enterprise email domain rules.
      */
     fun determineRoleFromClaims(email: String?, claims: Map<String, Any>?): String {
-        if (claims != null) {
-            val directRole = claims["role"]?.toString() ?: claims["user_role"]?.toString()
-            if (directRole != null) {
-                if (directRole.equals("ADMIN", ignoreCase = true) ||
-                    directRole.equals("SUPER_ADMIN", ignoreCase = true) ||
-                    directRole.equals("FLEET_OPS", ignoreCase = true)
-                ) {
-                    return "ADMIN"
-                }
-                if (directRole.equals("PASSENGER", ignoreCase = true) ||
-                    directRole.equals("RIDER", ignoreCase = true)
-                ) {
-                    return "PASSENGER"
-                }
-            }
-
-            val rolesList = claims["roles"] as? List<*>
-            if (rolesList?.any { it.toString().contains("ADMIN", ignoreCase = true) } == true) {
-                return "ADMIN"
-            }
+        return when (claims?.get("role")) {
+            "ADMIN" -> "ADMIN"
+            "DRIVER" -> "DRIVER"
+            else -> "PASSENGER"
         }
-
-        val cleanEmail = email?.trim()?.lowercase() ?: ""
-        if (cleanEmail.contains("admin") ||
-            cleanEmail.contains("ops") ||
-            cleanEmail.contains("support") ||
-            cleanEmail.endsWith("@waygo.com")
-        ) {
-            return "ADMIN"
-        }
-
-        return "PASSENGER"
     }
 
     /**

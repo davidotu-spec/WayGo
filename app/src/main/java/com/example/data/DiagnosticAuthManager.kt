@@ -447,6 +447,9 @@ object DiagnosticAuthManager {
         details: String? = null,
         actionableResolution: String? = null
     ): AuthDiagnosticLog {
+        if (!com.example.BuildConfig.DEBUG) return AuthDiagnosticLog(
+            tag = "Auth", level = level, message = "Authentication event"
+        )
         val entry = AuthDiagnosticLog(
             tag = tag,
             level = level,

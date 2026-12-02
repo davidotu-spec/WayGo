@@ -16,3 +16,9 @@
 local.properties
 .env
 debug.keystore
+
+node_modules/
+*-debug.log
+*.jks
+*.keystore
+service-account*.json

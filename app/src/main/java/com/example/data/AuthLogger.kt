@@ -74,6 +74,7 @@ object AuthLogger {
      */
     @Synchronized
     fun startObserving(context: Context? = null) {
+        if (!com.example.BuildConfig.DEBUG) return
         if (isObserving) {
             Log.d(TAG, "AuthLogger is already observing FirebaseAuth state.")
             return
@@ -241,6 +242,7 @@ object AuthLogger {
      * Explicitly log a successful sign-in operation.
      */
     fun logSignInSuccess(user: FirebaseUser?, method: String) {
+        if (!com.example.BuildConfig.DEBUG) return
         val uid = user?.uid ?: "unknown"
         val email = user?.email ?: "no-email"
         val msg = "Sign-In Succeeded via $method (UID: $uid, Email: $email)"
@@ -263,6 +265,7 @@ object AuthLogger {
      * Explicitly log a successful sign-up / registration operation.
      */
     fun logSignUpSuccess(user: FirebaseUser?, method: String) {
+        if (!com.example.BuildConfig.DEBUG) return
         val uid = user?.uid ?: "unknown"
         val email = user?.email ?: "no-email"
         val msg = "Sign-Up Succeeded via $method: User registered in Firebase (UID: $uid, Email: $email)"
@@ -290,6 +293,7 @@ object AuthLogger {
         exception: Throwable?,
         identifier: String? = null
     ) {
+        if (!com.example.BuildConfig.DEBUG) return
         val errorMsg = exception?.localizedMessage ?: exception?.message ?: "Unknown authentication error"
         val (diagnostic, resolution) = diagnoseAuthException(exception, errorMsg)
 

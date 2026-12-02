@@ -75,6 +75,7 @@ android {
 // to match the convention used in Web projects.
 secrets {
   propertiesFileName = ".env"
+  ignoreList.addAll(listOf(".*SECRET.*", ".*PRIVATE.*", ".*PASSWORD.*", "GEMINI_API_KEY"))
   defaultPropertiesFileName = ".env.example"
 }
 

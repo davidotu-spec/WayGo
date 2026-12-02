@@ -134,10 +134,13 @@ object FirestoreRideService {
         request: ActiveRideRequest,
         onComplete: (Boolean, String?) -> Unit
     ) {
+        val uid = FirebaseAuthManager.getCurrentUser()?.uid
+        if (uid == null) { onComplete(false, null); return }
         val firestore = db
         val docId = request.requestId.ifEmpty { "req_${System.currentTimeMillis()}" }
         val updatedRequest = request.copy(
             requestId = docId,
+            passengerId = uid,
             geohash = GeoUtils.encodeGeohash(request.pickupLat, request.pickupLng)
         )
 
@@ -153,7 +156,7 @@ object FirestoreRideService {
 
         if (firestore == null) {
             Log.w(TAG, "Firestore unavailable. Simulated local dispatch for request ID: $docId")
-            onComplete(true, docId)
+            onComplete(false, null)
             return
         }
 
