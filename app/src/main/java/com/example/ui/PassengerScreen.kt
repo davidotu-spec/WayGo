@@ -519,7 +519,7 @@ fun PassengerAuthView(
             onGoogleAuthClick = { showGoogleAuthDialog = true },
             onAppleAuthClick = {
                 // Simulate Apple OAuth Sign in
-                onGoogleAuth("apple.user@icloud.com", "Apple User", "applePass123", false) { _ -> }
+                // Apple identity must be configured with its provider before enabling this entry point.
             },
             onEmailLoginSubmit = { em, pw -> onEmailLogin(em, pw) },
             onEmailRegisterSubmit = { em, pw, nm, _, _, _, errCb -> onEmailRegister(em, pw, nm, errCb) },
@@ -577,6 +577,17 @@ fun HomeScreenContent(
     var pickupName by remember { mutableStateOf("") }
     var dropoffName by remember { mutableStateOf("") }
     var selectVehicleType by remember { mutableStateOf("CAR") } // "CAR", "TRICYCLE"
+    var confirmedQuote by remember { mutableStateOf<com.example.data.ActiveRideRequest?>(null) }
+    if(confirmedQuote!=null) {
+        val quote=confirmedQuote!!
+        AlertDialog(onDismissRequest={confirmedQuote=null},title={Text("Confirm your fare")},
+            text={Text("${quote.pickupName} to ${quote.dropoffName}: ${quote.fareGmd} GMD. Pay after the completed ride using ${quote.paymentMethod}.")},
+            confirmButton={TextButton(onClick={
+                confirmedQuote=null
+                viewModel.initiateBooking(quote.pickupName,quote.dropoffName,quote.vehicleType,quote.paymentMethod,quote.fareGmd,
+                    quote.pickupLat,quote.pickupLng,quote.dropoffLat,quote.dropoffLng,quote.preferences)
+            }){Text("Confirm ride")}},dismissButton={TextButton(onClick={confirmedQuote=null}){Text("Cancel")}})
+    }
     var selectPaymentMethod by remember { mutableStateOf("CASH") } // "CASH", "WAVE", "AFRICELL", "STRIPE"
 
     // Stripe State Hookups
@@ -1740,7 +1751,7 @@ fun HomeScreenContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("CASH", "WAVE", "STRIPE").forEach { method ->
+                            listOf("CASH", "FLUTTERWAVE", "STRIPE").forEach { method ->
                                 Card(
                                     onClick = { selectPaymentMethod = method },
                                     modifier = Modifier.weight(1f),
@@ -2072,58 +2083,17 @@ fun HomeScreenContent(
                         // Submit Button
                         Button(
                             onClick = {
-                                if (selectPaymentMethod == "STRIPE") {
-                                    if (profile?.isPaymentLinked == true) {
-                                        // 1-Click Cashless Booking! Bypass WebView secure payment gateway check.
-                                        viewModel.initiateBooking(
-                                            pickupName = pickupName,
-                                            dropoffName = dropoffName,
-                                            vehicleType = selectVehicleType,
-                                            paymentMethod = "STRIPE (LINKED)",
-                                            fare = dynamicCalculatedFare,
-                                            preferences = selectedPreferences,
-                                            pLat = pCoordinates?.lat ?: 13.4471,
-                                            pLng = pCoordinates?.lng ?: -16.6791,
-                                            dLat = dCoordinates?.lat ?: 13.4533,
-                                            dLng = dCoordinates?.lng ?: -16.5746
-                                        )
-                                    } else {
-                                        isStripeInitiating = true
-                                        isProcessingStripe = true
-                                        stripeStatusMsg = "Preparing secure Stripe gateway..."
-                                        coroutineScope.launch {
-                                            val pEmail = profile?.email ?: "johndoe@example.com"
-                                            val pName = profile?.name ?: "John Doe"
-                                            val pPhone = profile?.phone ?: "+220 771 2345"
-                                            val txRef = "st_ref_" + System.currentTimeMillis().toString().takeLast(6)
-                                            val link = com.example.data.StripeManager.initiateStripePayment(
-                                                amountGmd = dynamicCalculatedFare.toDouble(),
-                                                passengerEmail = pEmail,
-                                                passengerName = pName,
-                                                passengerPhone = pPhone,
-                                                tripTxRef = txRef
-                                            )
-                                            isStripeInitiating = false
-                                            if (link != null) {
-                                                stripeUrl = link
-                                            } else {
-                                                stripeStatusMsg = "Error initiating Stripe payments. Please try again."
-                                            }
-                                        }
+                                coroutineScope.launch {
+                                    try {
+                                        val request=com.example.data.ActiveRideRequest(requestId=java.util.UUID.randomUUID().toString(),
+                                            pickupName=pickupName,pickupLat=pCoordinates?.lat ?: 13.4471,pickupLng=pCoordinates?.lng ?: -16.6791,
+                                            dropoffName=dropoffName,dropoffLat=dCoordinates?.lat ?: 13.4533,dropoffLng=dCoordinates?.lng ?: -16.5746,
+                                            vehicleType=selectVehicleType,paymentMethod=selectPaymentMethod,preferences=selectedPreferences)
+                                        val quote=com.example.data.SecureBackend.quote(request)
+                                        confirmedQuote=request.copy(fareGmd=(quote["fareGmd"] as Number).toInt())
+                                    } catch(e:Exception) {
+                                        android.widget.Toast.makeText(context,"Unable to obtain a confirmed fare. Check your connection and try again.",android.widget.Toast.LENGTH_LONG).show()
                                     }
-                                } else {
-                                    viewModel.initiateBooking(
-                                        pickupName = pickupName,
-                                        dropoffName = dropoffName,
-                                        vehicleType = selectVehicleType,
-                                        paymentMethod = selectPaymentMethod,
-                                        fare = dynamicCalculatedFare,
-                                        preferences = selectedPreferences,
-                                        pLat = pCoordinates?.lat ?: 13.4471,
-                                        pLng = pCoordinates?.lng ?: -16.6791,
-                                        dLat = dCoordinates?.lat ?: 13.4533,
-                                        dLng = dCoordinates?.lng ?: -16.5746
-                                    )
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("request_ride_button"),
@@ -2500,6 +2470,9 @@ fun HomeScreenContent(
                                         .testTag("matched_driver_profile_card")
                                 ) {
                                     val tripStatus = activeTrip?.status ?: "ACCEPTED"
+                                    if (tripStatus == "COMPLETED" && activeTrip?.paymentMethod in listOf("STRIPE","FLUTTERWAVE")) {
+                                        VerifiedRidePayment(activeTrip!!.id,activeTrip!!.paymentMethod)
+                                    }
 
                                     var statusTitle by remember { mutableStateOf("Driver En Route") }
                                     var statusSubtitle by remember { mutableStateOf("Heading to your pickup location") }
@@ -5184,6 +5157,7 @@ fun ProfileScreenContent(
                             }
 
                             Button(
+                                enabled = false,
                                 onClick = {
                                     isLinkingCardProcessing = true
                                     linkingStatusMsg = "Opening secure Stripe gateway..."
@@ -5212,7 +5186,7 @@ fun ProfileScreenContent(
                             ) {
                                 Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Link Card with Stripe", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Pay securely after your ride", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
 

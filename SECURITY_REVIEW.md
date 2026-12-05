@@ -1,55 +1,46 @@
-# WayGo security review — 2 December 2026
+# WayGo security remediation — 5 December 2026
 
-Reviewed source baseline: `fbc6974` on `main`. Changes are on `fix/security-access-controls`.
+The first patch closed public data access, email-based admin escalation, plaintext password caching, master verification codes and fabricated authentication/payment success. Those fixes were merged in PR #1. This continuation adds the trusted backend and replaces the remaining client authority and simulated operational fallbacks.
 
-## Findings and remediation
+## Implemented
 
-| Severity | Finding | Repository remediation |
-| --- | --- | --- |
-| Critical | Eight Firestore collections permitted unauthenticated reads and writes, exposing profiles, ride details, driver applications, history and precise GPS data. | Deny by default; require Firebase UID ownership, trip participation or a server-issued ADMIN claim. Restrict full telemetry to the driver and admins. |
-| Critical | Admin privileges inferred from email strings; any successful email login enabled the admin portal. Local passkeys and nonempty invitation codes could unlock administrative flows. | Exact Firebase `role` custom claim required; remove email inference, passkeys and client-side admin enrollment. |
-| High | Google JWT payloads were decoded without signature or audience verification; unsigned/fabricated credentials could succeed. Offline/OIDC failure paths fabricated authenticated sessions. | Delegate real Google credentials to Firebase; fail closed on authentication errors. Disable email/password forms masquerading as Google identity until Credential Manager is configured. |
-| High | Email and phone verification accepted universal master codes; email codes were generated on the client. | Replace email codes with Firebase verification links and refreshed verified state. Disable the incomplete phone flow and remove its committed merge conflict and SMS bypass block. |
-| High | Passwords stored in plaintext SharedPreferences and hardcoded demo credentials accepted locally. | Remove local credential authentication/storage; clear the legacy preference file on startup; disable sensitive backup and device transfer. |
-| High | Payment secrets embedded in BuildConfig and a hardcoded Flutterwave sandbox merchant secret. Missing Stripe configuration fabricated a successful checkout. | Remove secrets and direct merchant API access from the APK, filter sensitive build properties, and disable payment initiation until a trusted backend exists. |
-| High | WebView redirects, including cancellation and untrusted substring matches, called payment-success handlers without verifying funds. | Redirects never authorize payment; payment state must come from a verified server webhook. Disable cleartext traffic and WebView file/content access and mixed content. |
-| High | Any signed-in user could read others' chats, spoof senders and change read flags across trips. | Require trip participation, authenticated sender UID, bounded messages and recipient-only read receipts; remove fabricated driver chat messages. |
-| Medium | Client-side audit results reported hardcoded security success and displayed an unsafe independent rules copy. | Report deployed policy as unverified and direct maintainers to the canonical rules and emulator tests. |
-| Medium | Email codes and personal information sent through multiple public email/form relays; logs included sign-in links and identity diagnostics. | Remove public relays; use Firebase native delivery; remove sign-in-link logging and disable detailed auth diagnostics in release builds. |
+- Revocation-aware authenticated Firebase functions, live custom-claim roles, App Check and per-action limits.
+- Confirmed server fare quotes, single active booking, transactional driver assignment, permitted ride transitions and completed history/commission created by the server.
+- Passenger-only trip PIN documents; drivers must submit the actual PIN to begin transit.
+- Private full telemetry, sanitized discovery/dispatch and participant-authorized assigned location.
+- Provider-separated checkout secrets, exact webhook verification and idempotent settlement; no redirect, stored card label or client amount can mark a ride paid.
+- Server-authored chat identity and rate limiting, recipient-only read receipts, and single-use completed-trip ratings.
+- Real Google Credential Manager and Firebase phone verification; no hardcoded Apple credentials or local master codes.
+- Identity-specific local databases/view-model lifetimes, legacy cache removal, disabled Firestore disk persistence and no seeded demo fleet/balances.
+- No simulated driver spawning, GPS movement, chat replies, approval, mileage or payouts. Offline cloud writes report failure. Positive lifecycle authority is tested in the backend, rather than by local simulation.
+- Explicit named-database configuration. Live inspection found `banjulway/waygodb`, not `(default)`.
+- Dedicated runtime service account and a narrow Auth user lookup/update custom IAM role; no Project Editor role or service-account key.
+- Preview-first database discovery, role/pricing provisioning and ownership migration tools. Legacy imports are quarantined from payment and operational authority.
+- Patched transitive Guava to `33.7.2-android` for [CVE-2026-102554](https://github.com/google/guava/security/advisories/GHSA-xxph-c9ww-hj94).
 
-## Validation
+## Verification
 
-- Firestore emulator regression suite: 17 tests passed after the final rules changes. Covers anonymous access, owner/participant access, email-based escalation, spoofed ownership/assignment/payment, fare/history tampering, cancellation, profile roles, driver approval, telemetry, chat and ratings.
-- Test tooling dependency audit: zero known npm advisories after patched transitive overrides. `package-lock.json` pins the tested dependency graph. Major transitive overrides are scoped to local test tooling and verified by the emulator suite.
-- OSV query of 40 explicitly versioned Maven catalog/build entries: no returned advisories. This does **not** cover the full resolved Android transitive dependency graph, all Gradle plugins or vulnerabilities absent from OSV.
-- Android `:app:testDebugUnitTest`: build succeeded; all 50 unit tests passed (0 failures, 0 skipped). Existing deprecation warnings remain.
-- `git diff --check` passed.
+- 53 Android unit tests passed; debug and release Kotlin compilation succeeded with the real staging Firebase configuration.
+- 46 emulator tests passed across callable authentication, token revocation, transactional rides, quotes, payment signatures/settlement, chat, rules, PIN privacy, ownership and legacy migration.
+- Resolved Android release runtime graph: 210 Maven artifacts checked against OSV. The original scan found vulnerable transitive Guava; the patched graph returned no matches. Build plugins, native code and vulnerabilities absent from OSV are outside that result.
+- Root and backend npm audits: zero known advisories at verification.
+- Git diff whitespace and JavaScript syntax checks passed.
 
-Run tests:
+## Staging observations and rollout
 
-```sh
-npm ci --ignore-scripts
-npm run test:security
-ANDROID_HOME=/path/to/android-sdk ./gradlew :app:testDebugUnitTest
-```
+The user designated `banjulway` as staging. Project number: `70054013320`; database: `waygodb`. Billing, email/phone sign-in, Google provider configuration and Play Integrity registration were verified. The seven legacy collections inspected were empty. No legacy user data was migrated or deleted. Google credentials were refreshed after the initial expired-token failure; operator calls explicitly scope quota to `banjulway`.
 
-The rule tests use only `demo-waygo-security` and a localhost Firestore emulator. Expected denied operations produce PERMISSION_DENIED logs.
+The user selected the ride-request form tariffs: CAR 100 GMD + 35/km; TRICYCLE 50 + 20/km; TAXI 80 + 30/km; VAN 150 + 50/km. Staging is cash-only until merchant test credentials and webhooks are configured. Deployment state and live smoke-test results are recorded in the follow-up PR and release notes once observed.
 
-## Deployment and remaining work
+See [backend and staging instructions](functions/README.md) for exact configuration, deployment commands, IAM permissions, migration safeguards and merchant setup.
 
-These are source-code fixes. No production Firebase rules, accounts, payments or deployments were changed. There is no evidence available here to establish whether exploitation or a data breach occurred. Review deployed rules, Cloud Audit Logs (where enabled), Firebase authentication activity, merchant activity and unexpected record changes to investigate actual exposure.
+## Still requires account/device input
 
-1. Rotate/revoke the exposed Flutterwave sandbox secret and any real merchant/email credentials ever embedded in the APK or committed. Removing current source does not remove credentials from Git history or distributed APKs. Review the affected provider accounts and require password resets where plaintext credentials may have been extracted.
-2. Verify the target Firebase project and **every database**, including the named database referenced in `FirestoreManager`. Apply the tested rules in a controlled deployment. The repository's default `firebase.json` targets the default database; explicitly configure named databases as needed. Inspect IAM and Admin SDK services separately: privileged server access bypasses these rules.
-3. Provision ADMIN/DRIVER custom claims exclusively using a privileged server. Migrate ownership IDs from email addresses/demo IDs to immutable Firebase UIDs. Backfill `passengerId`/`driverId` on historical records and use participant-constrained queries; unconstrained collection queries will be denied.
-4. Implement authenticated server endpoints for dispatch/assignment, lifecycle transitions, authoritative fare calculation and completed trip history. Client-supplied fare fields are untrusted estimates and must never drive settlement. Pending-request access is owner-only; broad driver dispatch feeds need a sanitized backend projection.
-5. Implement server-created checkout sessions and verified payment webhooks. Validate expected ride, passenger UID, amount, currency and idempotency before marking a trip paid. Payment buttons currently fail closed; no live payment replacement was invented in this client-only repository.
-6. Implement real Google Credential Manager and Firebase phone authentication before re-enabling those entry points. Firebase email/password, email links and configured OIDC remain the supported authentication paths. Existing tests that expected fabricated auth success were updated to assert rejection.
-7. Full fleet discovery/assigned-passenger location tracking needs a separate, sanitized and authorized location endpoint/projection. The existing full telemetry collection includes driver personal data and is now private.
-8. Local Room demo trip/driver data and simulated operational fallbacks still exist. Treat local balances, trips, dispatch success and ratings as untrusted UI state; production financial/operational truth must be server-owned. Harden remaining Firestore write callbacks that currently report local-only saves as success, and isolate local caches by authenticated UID before production use.
+- Revoke/rotate exposed merchant/email credentials through their actual provider accounts. No exposed key was reused to access a provider.
+- Select the verified Firebase UID that should become the bootstrap application administrator, then review driver applications. Cloud IAM permission is not silently treated as an app ADMIN claim.
+- Install a signed staging build and test Google/phone sign-in, App Check and complete ride flows on a real device. Register a debug App Check token for that device or use the configured Play Integrity release setup.
+- Configure merchant sandbox secrets/webhook destinations and test settlement before enabling digital booking methods. No live financial transaction was performed.
+- Stored-card auto-debit, payouts, tips and scheduled dispatch require their own verified server workflows; the application does not report simulated success for them.
+- Validate routing/pricing and scale the bounded discovery queries before a production fleet rollout. This staging implementation is not a declaration that production is ready.
 
-## References
-
-- [Firebase field-level security rules](https://firebase.google.com/docs/firestore/security/rules-fields)
-- [Firebase emulator security rule testing](https://firebase.google.com/docs/firestore/security/test-rules-emulator)
-- [OSV vulnerability API](https://google.github.io/osv.dev/api/)
+This source review and staging work cannot establish whether a breach happened. Investigating actual exposure requires relevant Cloud Audit Logs, Firebase Auth activity and merchant records. No other Firebase project was deployed to.

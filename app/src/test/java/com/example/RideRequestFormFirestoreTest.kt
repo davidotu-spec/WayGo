@@ -186,17 +186,9 @@ class RideRequestFormFirestoreTest {
         )
 
         assertFalse("An unauthenticated client must not report a successful Firestore dispatch", success)
-        assertTrue("A local draft ID may still be generated", savedDocId.startsWith("req_"))
+        assertTrue("A failed booking has no confirmed ID", savedDocId.isEmpty())
 
-        // Verify that the local trip entity was also created and saved
-        val activeTrip = repository.getActiveTrip()
-        assertNotNull("Active trip should exist after booking", activeTrip)
-        assertEquals("Westfield Junction", activeTrip?.pickupName)
-        assertEquals("Senegambia Strip", activeTrip?.dropoffName)
-        assertEquals("CAR", activeTrip?.vehicleType)
-        assertEquals(300, activeTrip?.fareGmd)
-        assertEquals("WAVE", activeTrip?.paymentMethod)
-        assertEquals("REQUESTED", activeTrip?.status)
+        assertNull("No active trip may be fabricated on a failed booking",repository.getActiveTrip())
 
         // Verify status message updated
         val statusMsg = viewModel.firestoreRideRequestStatus.value

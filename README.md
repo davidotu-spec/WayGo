@@ -65,3 +65,10 @@ This project is open source and available under the MIT License.
 See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) for the source review, test results,
 production rollout requirements, and functionality restricted pending a trusted backend.
 Run `npm ci --ignore-scripts && npm run test:security` to verify Firestore access rules locally.
+
+## Backend and staging
+
+The app now uses authenticated Firebase functions for bookings, assignment, ride state,
+chat and payments. See [functions/README.md](functions/README.md) for local tests,
+`banjulway` / `waygodb` staging setup, service-account permissions, and merchant configuration.
+The old default-database fallback and simulated dispatch are removed.

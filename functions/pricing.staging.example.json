@@ -1,0 +1,33 @@
+{
+  "enabled": true,
+  "version": "staging-form-rates-2026-12-05",
+  "paymentMethods": [
+    "CASH"
+  ],
+  "vehicles": {
+    "CAR": {
+      "baseFare": 100,
+      "perKm": 35,
+      "perMinute": 0,
+      "minimumFare": 100
+    },
+    "TRICYCLE": {
+      "baseFare": 50,
+      "perKm": 20,
+      "perMinute": 0,
+      "minimumFare": 50
+    },
+    "TAXI": {
+      "baseFare": 80,
+      "perKm": 30,
+      "perMinute": 0,
+      "minimumFare": 80
+    },
+    "VAN": {
+      "baseFare": 150,
+      "perKm": 50,
+      "perMinute": 0,
+      "minimumFare": 150
+    }
+  }
+}
