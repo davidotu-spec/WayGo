@@ -41,7 +41,7 @@ See [backend and staging instructions](functions/README.md) for exact configurat
 ## Still requires account/device input
 
 - Revoke/rotate exposed merchant/email credentials through their actual provider accounts. No exposed key was reused to access a provider.
-- Select the verified Firebase UID that should become the bootstrap application administrator, then review driver applications. Cloud IAM permission is not silently treated as an app ADMIN claim.
+- The user chose to leave application administrator access unassigned until their first staging sign-in. No bootstrap ADMIN claim was granted. After sign-in, explicitly select the verified UID before reviewing driver applications. Cloud IAM permission is not treated as an app ADMIN claim.
 - Install a signed staging build and test Google/phone sign-in, App Check and complete ride flows on a real device. Register a debug App Check token for that device or use the configured Play Integrity release setup.
 - Configure merchant sandbox secrets/webhook destinations and test settlement before enabling digital booking methods. No live financial transaction was performed.
 - Stored-card auto-debit, payouts, tips and scheduled dispatch require their own verified server workflows; the application does not report simulated success for them.
