@@ -47,12 +47,22 @@ writeFileSync(
 );
 if (!["none", "stripe", "flutterwave", "both"].includes(values.payments))
   throw new Error("Invalid payment provider selection.");
+const envFile = new URL(`../functions/.env.${values.project}`, import.meta.url);
+const env = readFileSync(envFile, "utf8").replace(
+  /^WAYGO_PAYMENT_PROVIDERS=.*\n?/gm,
+  "",
+);
+if (values.apply)
+  writeFileSync(
+    envFile,
+    env.trimEnd() + `\nWAYGO_PAYMENT_PROVIDERS=${values.payments}\n`,
+  );
 const selected = ["waygoApi", "paymentReturn"];
 if (["stripe", "both"].includes(values.payments))
   selected.push("waygoStripeCheckout", "stripePaymentWebhook");
 if (["flutterwave", "both"].includes(values.payments))
   selected.push("waygoFlutterwaveCheckout", "flutterwavePaymentWebhook");
-const functions = selected.map((name) => `functions:${name}`).join(",");
+const functions = selected.map((name) => `functions:waygo:${name}`).join(",");
 const args = [
   "deploy",
   "--project",

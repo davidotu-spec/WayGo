@@ -4,13 +4,9 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     // Only a privileged server may issue these Firebase custom claims.
     function admin() { return signedIn() && request.auth.token.get('role', '') == 'ADMIN'; }
-    function driver() { return signedIn() && request.auth.token.get('role', '') == 'DRIVER'; }
     function owner(uid) { return signedIn() && request.auth.uid == uid; }
     function participant(data) {
       return signedIn() && (owner(data.get('passengerId', '')) || owner(data.get('driverId', '')) || admin());
-    }
-    function coordinates(lat, lng) {
-      return lat is number && lat >= -90 && lat <= 90 && lng is number && lng >= -180 && lng <= 180;
     }
     function trip(tripId) { return get(/databases/$(database)/documents/ride_requests/$(tripId)).data; }
 

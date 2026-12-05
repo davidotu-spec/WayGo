@@ -77,7 +77,7 @@ Drivers submit PENDING applications; an authorized administrator reviews them. A
 
 ## Merchant configuration
 
-Cash-only staging does not deploy checkout/webhook endpoints or enable digital booking methods. Configure merchant **test** secrets directly in Firebase Secret Manager, never in chat, Git or the APK:
+Cash-only staging does not deploy checkout/webhook endpoints or enable digital booking methods. The deployment script persists `WAYGO_PAYMENT_PROVIDERS=none` in the ignored staging environment file, so disabled providers are absent from function discovery and require no secrets. Selecting a provider through `--payments` enables only that provider’s exports and secret bindings. Configure merchant **test** secrets directly in Firebase Secret Manager, never in chat, Git or the APK:
 
 ```sh
 firebase functions:secrets:set STRIPE_SECRET_KEY --project banjulway
@@ -102,3 +102,18 @@ node scripts/firebase-admin.mjs --project banjulway --database waygodb --operati
 ```
 
 Only after reviewing the plan, add `--apply --acknowledge-project banjulway`. Each document is hash-checked, archived privately and recorded in a resumable ledger. Old ride states/payments become `LEGACY_REVIEW`/`requires_review`; old PINs are removed; profile roles are discarded; driver approvals return to PENDING; stale GPS is not republished. Publicly writable historical records must never become trusted payable rides automatically.
+
+## Observed staging deployment status (5 December 2026)
+
+Rules/indexes and the selected cash-only fare card are applied to `banjulway/waygodb`. Both core functions failed to build because the build account `70054013320-compute@developer.gserviceaccount.com` lacks source-read/build permissions. The runtime account is separate. The standard Cloud Functions service-agent role was restored; the proposed `roles/run.builder` project grant to the build account was rejected by automatic approval review and was not applied.
+
+After explicit user approval of that exact principal, role and project, the prepared change is:
+
+```sh
+node scripts/staging-function-agent.mjs --approve-build-account # preview
+node scripts/staging-function-agent.mjs --approve-build-account --apply
+node scripts/deploy-staging.mjs --project banjulway --apply
+node scripts/staging-deployment-status.mjs
+```
+
+Once both functions are ACTIVE, `node scripts/staging-smoke.mjs --apply` checks real Firebase sign-in/App Check, the approved quote, denied administrator impersonation and denied direct ride writes. It creates and removes one temporary verified test user and one App Check debug token; it never creates rides, messages or payments. That live smoke has not yet been run successfully. This does not replace real Android device checks or full ride-flow QA.

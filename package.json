@@ -17,8 +17,9 @@
     "@grpc/grpc-js": "^1.13.6",
     "@opentelemetry/core": "^2.8.0",
     "glob": "^15.0.0",
-    "minimatch": "^11.0.10",
     "tar": "^8.0.0",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "minimatch@^3.0.4": "^3.1.5",
+    "minimatch@^5.1.0": "^5.1.8"
   }
 }

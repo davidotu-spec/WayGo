@@ -14,10 +14,16 @@ const databaseId = defineString("FIRESTORE_DATABASE_ID", {
 const returnUrl = defineString("PAYMENT_RETURN_URL", {
   default: "https://example.invalid/payment-return",
 });
-const stripeKey = defineSecret("STRIPE_SECRET_KEY"),
-  stripeWebhook = defineSecret("STRIPE_WEBHOOK_SECRET");
-const flwKey = defineSecret("FLUTTERWAVE_SECRET_KEY"),
-  flwHash = defineSecret("FLUTTERWAVE_WEBHOOK_HASH");
+// Only discover payment endpoints after their provider has been explicitly enabled.
+const providers = process.env.WAYGO_PAYMENT_PROVIDERS || "none";
+const stripeEnabled = ["stripe", "both"].includes(providers);
+const flwEnabled = ["flutterwave", "both"].includes(providers);
+const stripeKey = stripeEnabled ? defineSecret("STRIPE_SECRET_KEY") : null;
+const stripeWebhook = stripeEnabled
+  ? defineSecret("STRIPE_WEBHOOK_SECRET")
+  : null;
+const flwKey = flwEnabled ? defineSecret("FLUTTERWAVE_SECRET_KEY") : null;
+const flwHash = flwEnabled ? defineSecret("FLUTTERWAVE_WEBHOOK_HASH") : null;
 const runtimeAccount = defineString("WAYGO_SERVICE_ACCOUNT");
 const options = {
   region: "us-central1",
@@ -99,14 +105,16 @@ async function handle(request, checkout = null) {
   }
 }
 export const waygoApi = onCall(options, (request) => handle(request));
-export const waygoStripeCheckout = onCall(
-  { ...options, secrets: [stripeKey] },
-  (request) => handle(request, "STRIPE"),
-);
-export const waygoFlutterwaveCheckout = onCall(
-  { ...options, secrets: [flwKey] },
-  (request) => handle(request, "FLUTTERWAVE"),
-);
+export const waygoStripeCheckout = stripeEnabled
+  ? onCall({ ...options, secrets: [stripeKey] }, (request) =>
+      handle(request, "STRIPE"),
+    )
+  : undefined;
+export const waygoFlutterwaveCheckout = flwEnabled
+  ? onCall({ ...options, secrets: [flwKey] }, (request) =>
+      handle(request, "FLUTTERWAVE"),
+    )
+  : undefined;
 async function webhook(req, res, provider) {
   if (req.method !== "POST") {
     res.status(405).send("Method not allowed");
@@ -142,24 +150,28 @@ async function webhook(req, res, provider) {
       .send("Webhook not processed");
   }
 }
-export const stripePaymentWebhook = onRequest(
-  {
-    region: "us-central1",
-    serviceAccount: runtimeAccount,
-    maxInstances: 5,
-    secrets: [stripeKey, stripeWebhook],
-  },
-  (req, res) => webhook(req, res, "STRIPE"),
-);
-export const flutterwavePaymentWebhook = onRequest(
-  {
-    region: "us-central1",
-    serviceAccount: runtimeAccount,
-    maxInstances: 5,
-    secrets: [flwKey, flwHash],
-  },
-  (req, res) => webhook(req, res, "FLUTTERWAVE"),
-);
+export const stripePaymentWebhook = stripeEnabled
+  ? onRequest(
+      {
+        region: "us-central1",
+        serviceAccount: runtimeAccount,
+        maxInstances: 5,
+        secrets: [stripeKey, stripeWebhook],
+      },
+      (req, res) => webhook(req, res, "STRIPE"),
+    )
+  : undefined;
+export const flutterwavePaymentWebhook = flwEnabled
+  ? onRequest(
+      {
+        region: "us-central1",
+        serviceAccount: runtimeAccount,
+        maxInstances: 5,
+        secrets: [flwKey, flwHash],
+      },
+      (req, res) => webhook(req, res, "FLUTTERWAVE"),
+    )
+  : undefined;
 export const paymentReturn = onRequest(
   { region: "us-central1", serviceAccount: runtimeAccount, maxInstances: 2 },
   (req, res) => {

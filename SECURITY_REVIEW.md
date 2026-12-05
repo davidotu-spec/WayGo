@@ -30,7 +30,11 @@ The first patch closed public data access, email-based admin escalation, plainte
 
 The user designated `banjulway` as staging. Project number: `70054013320`; database: `waygodb`. Billing, email/phone sign-in, Google provider configuration and Play Integrity registration were verified. The seven legacy collections inspected were empty. No legacy user data was migrated or deleted. Google credentials were refreshed after the initial expired-token failure; operator calls explicitly scope quota to `banjulway`.
 
-The user selected the ride-request form tariffs: CAR 100 GMD + 35/km; TRICYCLE 50 + 20/km; TAXI 80 + 30/km; VAN 150 + 50/km. Staging is cash-only until merchant test credentials and webhooks are configured. Deployment state and live smoke-test results are recorded in the follow-up PR and release notes once observed.
+The user selected the ride-request form tariffs: CAR 100 GMD + 35/km; TRICYCLE 50 + 20/km; TAXI 80 + 30/km; VAN 150 + 50/km. Staging is cash-only until merchant test credentials and webhooks are configured. The `waygodb` rules/indexes and selected pricing version `staging-form-rates-2026-12-05` were applied. The core functions uploaded but their Cloud Build steps failed: build account `70054013320-compute@developer.gserviceaccount.com` has no project roles and cannot read uploaded source. The standard Cloud Functions service-agent grant was restored, but this does not grant the separate build account permission.
+
+Automatic approval review rejected a proposed persistent `roles/run.builder` project grant to that build account. It was **not applied** and requires explicit user approval. Both core functions remain unavailable; live callable smoke checks have **not** passed. No merchant functions were deployed. Google Cloud [documents the builder role](https://docs.cloud.google.com/run/docs/quickstarts/functions/deploy-functions-gcloud) for source builds. The proposed operator change is reviewable in `scripts/staging-function-agent.mjs` and requires `--approve-build-account --apply`; normal invocation does not request that grant.
+
+An installable debug staging APK built successfully. This is for device QA and is not a signed production release.
 
 See [backend and staging instructions](functions/README.md) for exact configuration, deployment commands, IAM permissions, migration safeguards and merchant setup.
 
