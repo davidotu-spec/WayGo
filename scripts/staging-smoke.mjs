@@ -1,4 +1,4 @@
-/** Explicit staging-only live transport checks; no rides, messages or payments are created. */
+/** Explicit staging-only live transport checks; temporary cash ride fixtures are removed after verification. */
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -13,7 +13,7 @@ const {
   applicationDefault,
   deleteApp,
 } = require("firebase-admin/app");
-const { getAuth } = require("firebase-admin/auth");
+
 const { getFirestore, FieldPath } = require("firebase-admin/firestore");
 if (!process.argv.includes("--apply"))
   throw new Error(
@@ -32,8 +32,8 @@ const app = initializeApp({
   projectId: project,
   credential: applicationDefault(),
 });
-const auth = getAuth(app),
-  db = getFirestore(app, "waygodb");
+const db = getFirestore(app, "waygodb");
+const authBase = "https://identitytoolkit.googleapis.com/v1/projects/banjulway";
 const operator = await new GoogleAuth({
   scopes: ["https://www.googleapis.com/auth/cloud-platform"],
 }).getClient();
@@ -41,8 +41,12 @@ const base = `https://firebaseappcheck.googleapis.com/v1/projects/70054013320/ap
 const uid = `security-smoke-${randomUUID()}`,
   password = randomBytes(32).toString("base64url");
 let debugName,
-  userCreated = false;
+  userCreated = false,
+  driverCreated = false;
+const driverUid = `${uid}-driver`,
+  rideId = `${uid}-ride`;
 const passed = [];
+let stage = "create App Check fixture";
 async function http(options) {
   return request({ ...options, validateStatus: () => true });
 }
@@ -64,6 +68,7 @@ try {
       token,
     })
   ).name;
+  stage = "exchange App Check token";
   const exchange = await http({
     url: `${base}:exchangeDebugToken?key=${key}`,
     method: "POST",
@@ -71,13 +76,15 @@ try {
   });
   assert.equal(exchange.status, 200, "App Check debug exchange");
   const appCheck = exchange.data.token;
-  await auth.createUser({
-    uid,
+  stage = "create auth fixture";
+  await privileged(`${authBase}/accounts`, "POST", {
+    localId: uid,
     email: `${uid}@example.invalid`,
     password,
     emailVerified: true,
   });
   userCreated = true;
+  stage = "sign in fixture";
   const login = await http({
     url: `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${key}`,
     method: "POST",
@@ -93,6 +100,7 @@ try {
     "X-Firebase-AppCheck": appCheck,
   };
   const url = "https://us-central1-banjulway.cloudfunctions.net/waygoApi";
+  stage = "call deployed endpoint";
   const anonymous = await http({
     url,
     method: "POST",
@@ -157,6 +165,135 @@ try {
   });
   assert.equal(write.status, 403);
   passed.push("direct client ride creation rejected by deployed rules");
+  async function call(h, action, input = {}) {
+    return http({
+      url,
+      method: "POST",
+      headers: h,
+      data: { data: { action, input } },
+    });
+  }
+  await privileged(`${authBase}/accounts`, "POST", {
+    localId: driverUid,
+    email: `${driverUid}@example.invalid`,
+    password,
+    emailVerified: true,
+  });
+  driverCreated = true;
+  await privileged(`${authBase}/accounts:update`, "POST", {
+    localId: driverUid,
+    customAttributes: JSON.stringify({ role: "DRIVER" }),
+  });
+  await db.doc(`driver_onboardings/${driverUid}`).set({
+    approvalStatus: "APPROVED",
+    name: "Staging smoke fixture",
+    phone: "",
+    vehicleType: "CAR",
+    vehiclePlate: "SMOKE-QA",
+  });
+  const driverLogin = await http({
+    url: `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${key}`,
+    method: "POST",
+    data: {
+      email: `${driverUid}@example.invalid`,
+      password,
+      returnSecureToken: true,
+    },
+  });
+  assert.equal(driverLogin.status, 200, "driver fixture sign-in");
+  const driverHeaders = {
+    Authorization: `Bearer ${driverLogin.data.idToken}`,
+    "X-Firebase-AppCheck": appCheck,
+  };
+  const location = await call(driverHeaders, "updateLocation", {
+    latitude: 13.44,
+    longitude: -16.68,
+    isOnline: true,
+  });
+  assert.equal(location.status, 200, "driver location");
+  const booking = {
+    ...input,
+    requestId: rideId,
+    confirmedFareGmd: quote.data.result.fareGmd,
+    pricingVersion: quote.data.result.pricingVersion,
+  };
+  const forged = await call(headers, "createRide", {
+    ...booking,
+    confirmedFareGmd: 1,
+  });
+  assert.equal(forged.data.error?.status, "FAILED_PRECONDITION");
+  const created = await call(headers, "createRide", booking);
+  assert.equal(created.status, 200, "confirmed booking");
+  const pin = created.data.result.verificationPin;
+  assert.ok(pin, "passenger PIN");
+  const accepted = await call(driverHeaders, "acceptRide", {
+    requestId: rideId,
+  });
+  assert.equal(accepted.status, 200, "driver acceptance");
+  assert.equal(accepted.data.result.verificationPin, undefined);
+  const driverView = await call(driverHeaders, "getRide", {
+    requestId: rideId,
+  });
+  assert.equal(driverView.data.result.verificationPin, undefined);
+  const pinRead = await http({
+    url: `https://firestore.googleapis.com/v1/projects/${project}/databases/waygodb/documents/ride_pins/${rideId}`,
+    headers: driverHeaders,
+  });
+  assert.equal(pinRead.status, 403, "driver PIN privacy");
+  assert.equal(
+    (
+      await call(driverHeaders, "transitionRide", {
+        requestId: rideId,
+        status: "ARRIVED",
+      })
+    ).status,
+    200,
+    "arrival",
+  );
+  const wrong = await call(driverHeaders, "transitionRide", {
+    requestId: rideId,
+    status: "EN_ROUTE",
+    pin: "invalid",
+  });
+  assert.equal(wrong.data.error?.status, "PERMISSION_DENIED");
+  assert.equal(
+    (
+      await call(driverHeaders, "transitionRide", {
+        requestId: rideId,
+        status: "EN_ROUTE",
+        pin,
+      })
+    ).status,
+    200,
+    "PIN-confirmed transit",
+  );
+  assert.equal(
+    (
+      await call(driverHeaders, "transitionRide", {
+        requestId: rideId,
+        status: "COMPLETED",
+      })
+    ).status,
+    200,
+    "completion",
+  );
+  const history = (await db.doc(`trips_history/${rideId}`).get()).data();
+  assert.equal(history.status, "COMPLETED");
+  assert.equal(history.fareGmd, quote.data.result.fareGmd);
+  assert.equal(
+    (
+      await call(headers, "rateRide", {
+        requestId: rideId,
+        stars: 5,
+        comment: "Temporary staging QA fixture",
+      })
+    ).status,
+    200,
+    "passenger rating",
+  );
+  passed.push(
+    "live cash ride: confirmed fare, assignment, private PIN, wrong-PIN denial, transit, completion, history and rating",
+  );
   console.log(
     JSON.stringify({ project, database: "waygodb", passed }, null, 2),
   );
@@ -169,6 +306,14 @@ try {
         error instanceof assert.AssertionError
           ? error.message
           : "Live smoke request failed",
+      reason: /^[A-Z_0-9 :.-]+$/.test(
+        error.response?.data?.error?.message || "",
+      )
+        ? error.response.data.error.message
+        : undefined,
+      stage,
+      code: error.code || null,
+      causeCode: error.cause?.code || null,
       status: error.response?.status || null,
     }),
   );
@@ -183,12 +328,34 @@ try {
         "DELETE",
       ),
     );
-  if (userCreated) cleanup.push(auth.deleteUser(uid));
+  if (userCreated)
+    cleanup.push(
+      privileged(`${authBase}/accounts:delete`, "POST", { localId: uid }),
+    );
+  if (driverCreated)
+    cleanup.push(
+      privileged(`${authBase}/accounts:delete`, "POST", { localId: driverUid }),
+    );
+  for (const collection of [
+    "ride_requests",
+    "rides",
+    "active_ride_requests",
+    "dispatch_requests",
+    "ride_pins",
+    "trips_history",
+  ])
+    cleanup.push(db.doc(`${collection}/${rideId}`).delete());
+  cleanup.push(
+    db.doc(`trip_ratings/rating_${rideId}`).delete(),
+    db.doc(`_passenger_state/${uid}`).delete(),
+    db.doc(`driver_onboardings/${driverUid}`).delete(),
+    db.doc(`driver_locations/${driverUid}`).delete(),
+  );
   const rateDocs = await db
     .collection("_rate_limits")
     .orderBy(FieldPath.documentId())
-    .startAt(uid + "_")
-    .endAt(uid + "_\uf8ff")
+    .startAt(uid)
+    .endAt(uid + "\uf8ff")
     .get();
   cleanup.push(...rateDocs.docs.map((d) => d.ref.delete()));
   const results = await Promise.allSettled(cleanup);
