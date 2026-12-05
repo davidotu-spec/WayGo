@@ -4,13 +4,9 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     // Only a privileged server may issue these Firebase custom claims.
     function admin() { return signedIn() && request.auth.token.get('role', '') == 'ADMIN'; }
-    function driver() { return signedIn() && request.auth.token.get('role', '') == 'DRIVER'; }
     function owner(uid) { return signedIn() && request.auth.uid == uid; }
     function participant(data) {
       return signedIn() && (owner(data.get('passengerId', '')) || owner(data.get('driverId', '')) || admin());
-    }
-    function coordinates(lat, lng) {
-      return lat is number && lat >= -90 && lat <= 90 && lng is number && lng >= -180 && lng <= 180;
     }
     function trip(tripId) { return get(/databases/$(database)/documents/ride_requests/$(tripId)).data; }
 
@@ -18,36 +14,17 @@ service cloud.firestore {
     // Clients submit requests; a trusted dispatcher validates prices and assigns drivers.
     match /{collection}/{rideId} {
       allow read: if collection in ['ride_requests', 'rides', 'active_ride_requests', 'trips_history'] && participant(resource.data);
-      allow create: if collection in ['ride_requests', 'rides', 'active_ride_requests'] && signedIn() &&
-        owner(request.resource.data.passengerId) &&
-        request.resource.data.get('driverId', null) == null &&
-        request.resource.data.status in ['pending', 'SEARCHING', 'REQUESTED'] &&
-        request.resource.data.keys().hasOnly(['requestId', 'passengerId', 'passengerName', 'passengerPhone', 'pickupLocation', 'destination', 'pickupName', 'pickupLat', 'pickupLng', 'dropoffName', 'destinationName', 'dropoffLat', 'dropoffLng', 'vehicleType', 'fareGmd', 'paymentMethod', 'status', 'driverId', 'driverName', 'driverPhone', 'vehiclePlate', 'verificationPin', 'preferences', 'distanceKm', 'createdAt', 'updatedAt', 'geohash', 'id', 'rideId', 'userId', 'customerId', 'pickupAddress', 'pickup_address', 'pickup_lat', 'pickup_lng', 'dropoffAddress', 'dropoff_address', 'dropoff_lat', 'dropoff_lng', 'fare', 'amount', 'vehicle_type', 'payment_method', 'created_at', 'updated_at', 'timestamp']) &&
-        coordinates(request.resource.data.pickupLat, request.resource.data.pickupLng) &&
-        coordinates(request.resource.data.dropoffLat, request.resource.data.dropoffLng) &&
-        request.resource.data.fareGmd is int && request.resource.data.fareGmd > 0;
-      allow update: if collection in ['ride_requests', 'rides', 'active_ride_requests'] &&
-        owner(resource.data.passengerId) && resource.data.status in ['pending', 'SEARCHING', 'REQUESTED'] &&
-        request.resource.data.status in ['cancelled', 'CANCELLED'] &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'updated_at']);
-      allow write: if collection in ['ride_requests', 'rides', 'active_ride_requests', 'trips_history'] && admin();
+      allow write: if false;
     }
 
     match /driver_locations/{driverId} {
       // Full telemetry contains personal data. Nearby discovery needs a server-side sanitized projection.
       allow read: if owner(driverId) || admin();
-      allow create, update: if admin() || (driver() && owner(driverId) &&
-        request.resource.data.driverId == driverId &&
-        coordinates(request.resource.data.latitude, request.resource.data.longitude));
-      allow delete: if owner(driverId) || admin();
+      allow write: if false;
     }
     match /driver_onboardings/{driverId} {
       allow read: if owner(driverId) || admin();
-      allow create: if admin() || (owner(driverId) && request.resource.data.approvalStatus == 'PENDING' &&
-        !request.resource.data.keys().hasAny(['role', 'approved', 'verified', 'isApproved']));
-      allow update: if admin() || (owner(driverId) && resource.data.approvalStatus == 'PENDING' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone', 'vehicleType', 'vehiclePlate', 'updatedAt']));
-      allow delete: if admin();
+      allow write: if false;
     }
     match /users/{userId} {
       allow read: if owner(userId) || admin();
@@ -60,27 +37,22 @@ service cloud.firestore {
     }
     match /trip_ratings/{ratingId} {
       allow read: if participant(trip(resource.data.tripId));
-      allow create: if owner(trip(request.resource.data.tripId).passengerId) &&
-        trip(request.resource.data.tripId).status in ['completed', 'COMPLETED'] &&
-        ratingId == 'rating_' + request.resource.data.tripId &&
-        request.resource.data.driverId == trip(request.resource.data.tripId).driverId &&
-        request.resource.data.stars is int && request.resource.data.stars >= 1 && request.resource.data.stars <= 5 &&
-        request.resource.data.keys().hasOnly(['ratingId', 'tripId', 'driverId', 'driverName', 'passengerName', 'stars', 'reviewComment', 'reviewTags', 'tipGmd', 'timestamp']);
-      allow update, delete: if admin();
+      allow write: if false;
     }
     match /trip_chats/{tripId} {
       allow read: if participant(trip(tripId));
-      allow write: if admin();
+      allow write: if false;
       match /messages/{messageId} {
         allow read: if participant(trip(tripId));
-        allow create: if participant(trip(tripId)) && owner(request.resource.data.senderId) &&
-          request.resource.data.tripId == tripId &&
-          request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 1000 &&
-          request.resource.data.keys().hasOnly(['id', 'tripId', 'senderId', 'senderName', 'senderRole', 'message', 'timestamp', 'isRead']);
+        allow create: if false; // Authenticated, rate-limited server endpoint sets sender identity.
         allow update: if participant(trip(tripId)) && !owner(resource.data.senderId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) && request.resource.data.isRead == true;
         allow delete: if admin();
       }
+    }
+    match /ride_pins/{rideId} {
+      allow read: if owner(resource.data.passengerId);
+      allow write: if false;
     }
     match /audit_logs/{logId} {
       allow read: if admin();
