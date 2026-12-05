@@ -5,8 +5,8 @@ The Android app uses Firebase callable functions in `us-central1`. Authenticatio
 ## Data and authorization
 
 - `waygoApi`: account/session information, fare quotes, bookings, atomic driver acceptance, allowed lifecycle transitions, driver applications/review, location updates/discovery, ratings, chat, and payment status.
-- `waygoStripeCheckout` and `waygoFlutterwaveCheckout`: separate merchant-secret scopes. They accept a ride ID, never a client-selected amount.
-- `stripePaymentWebhook` and `flutterwavePaymentWebhook`: authenticated provider events, exact amount/currency/reference checks, transaction receipts, and idempotent settlement.
+- `waygoStripeCheckout`: Stripe merchant-secret scope. It accepts a ride ID, never a client-selected amount.
+- `stripePaymentWebhook`: authenticated Stripe events, exact amount/currency/reference checks, transaction receipts, and idempotent settlement.
 - `paymentReturn`: static informational page. It never authorizes payment.
 
 The canonical ride lives in `ride_requests`; the server maintains compatibility mirrors and completed history. Ride creation requires a confirmed current server fare. One passenger can have only one active ride and cannot book another digital ride until the previous one is settled. Driver acceptance is transactional and requires an approved driver, matching vehicle, recent location and availability. Trip PINs are private passenger documents, not visible to drivers.
@@ -82,11 +82,9 @@ Cash-only staging does not deploy checkout/webhook endpoints or enable digital b
 ```sh
 firebase functions:secrets:set STRIPE_SECRET_KEY --project banjulway
 firebase functions:secrets:set STRIPE_WEBHOOK_SECRET --project banjulway
-firebase functions:secrets:set FLUTTERWAVE_SECRET_KEY --project banjulway
-firebase functions:secrets:set FLUTTERWAVE_WEBHOOK_HASH --project banjulway
 ```
 
-Configure only the provider you use. Deploy with `node scripts/deploy-staging.mjs --project banjulway --payments stripe|flutterwave|both --apply`, register the corresponding webhook URL in the provider dashboard, and prove a sandbox payment before enabling that provider in `configuration/pricing.paymentMethods`. Stripe must support GMD for the actual merchant account; the server never silently converts to USD. Flutterwave uses the v3 `verif-hash` and independently verifies transaction details through its server API.
+Configure only the provider you use. Deploy with `node scripts/deploy-staging.mjs --project banjulway --payments stripe --apply`, register the corresponding webhook URL in the provider dashboard, and prove a sandbox payment before enabling that provider in `configuration/pricing.paymentMethods`. Stripe must support GMD for the actual merchant account; the server never silently converts to USD.
 
 Removing a key from source does not revoke it or remove it from Git history/distributed APKs. The merchant account owner must revoke/rotate exposed credentials in the provider dashboard. Old card linking, automatic card debits, fabricated payouts/tips and simulated scheduled dispatch are not substitutes for verified merchant services and remain unavailable.
 

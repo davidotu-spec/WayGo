@@ -208,7 +208,7 @@ class GreetingScreenshotTest {
       dropoffLat = 13.4471,
       dropoffLng = -16.6791,
       fareGmd = 350,
-      paymentMethod = "FLUTTERWAVE",
+      paymentMethod = "STRIPE",
       status = "ACCEPTED", // Navigating to pickup
       vehicleType = "CAR",
       driverId = "drv_test_123",

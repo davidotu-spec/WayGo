@@ -10,7 +10,8 @@ object SecureBackend {
     suspend fun call(action: String, input: Map<String, Any?> = emptyMap()): Map<String, Any?> {
         val identity = FirebaseAuthManager.getCurrentUser()?.uid ?: error("Sign in to continue.")
         val endpoint = if (action == "beginCheckout") {
-            if(input["provider"]=="STRIPE") "waygoStripeCheckout" else "waygoFlutterwaveCheckout"
+            check(input["provider"] == "STRIPE") { "Unsupported payment provider." }
+            "waygoStripeCheckout"
         } else "waygoApi"
         return suspendCancellableCoroutine { continuation ->
             FirebaseFunctions.getInstance("us-central1").getHttpsCallable(endpoint)

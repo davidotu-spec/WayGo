@@ -86,7 +86,7 @@ data class ActiveRideRequest(
     val dropoffLng: Double = 0.0,
     val vehicleType: String = "CAR", // "CAR", "TAXI", "TRICYCLE", "VAN"
     val fareGmd: Int = 0,
-    val paymentMethod: String = "CASH", // "CASH", "WAVE", "AFRICELL", "FLUTTERWAVE", "STRIPE"
+    val paymentMethod: String = "CASH", // "CASH", "WAVE", "AFRICELL", "STRIPE"
     val status: String = RideStatus.PENDING.value, // "pending", "active", "completed", "cancelled" (or legacy "REQUESTED", "ACCEPTED")
     val driverId: String? = null,
     val driverName: String? = null,

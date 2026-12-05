@@ -45,7 +45,7 @@ writeFileSync(
   new URL("../firebase.staging.generated.json", import.meta.url),
   JSON.stringify(config, null, 2) + "\n",
 );
-if (!["none", "stripe", "flutterwave", "both"].includes(values.payments))
+if (!["none", "stripe"].includes(values.payments))
   throw new Error("Invalid payment provider selection.");
 const envFile = new URL(`../functions/.env.${values.project}`, import.meta.url);
 const env = readFileSync(envFile, "utf8").replace(
@@ -58,10 +58,8 @@ if (values.apply)
     env.trimEnd() + `\nWAYGO_PAYMENT_PROVIDERS=${values.payments}\n`,
   );
 const selected = ["waygoApi", "paymentReturn"];
-if (["stripe", "both"].includes(values.payments))
+if (values.payments === "stripe")
   selected.push("waygoStripeCheckout", "stripePaymentWebhook");
-if (["flutterwave", "both"].includes(values.payments))
-  selected.push("waygoFlutterwaveCheckout", "flutterwavePaymentWebhook");
 const functions = selected.map((name) => `functions:waygo:${name}`).join(",");
 const args = [
   "deploy",

@@ -5,7 +5,7 @@ import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { defineSecret, defineString } from "firebase-functions/params";
 import { makeService } from "./service.js";
 import { ApiError, requireThat } from "./policy.js";
-import { createGateways, stripeEvent, flutterwaveEvent } from "./gateways.js";
+import { createGateways, stripeEvent } from "./gateways.js";
 
 initializeApp();
 const databaseId = defineString("FIRESTORE_DATABASE_ID", {
@@ -16,14 +16,11 @@ const returnUrl = defineString("PAYMENT_RETURN_URL", {
 });
 // Only discover payment endpoints after their provider has been explicitly enabled.
 const providers = process.env.WAYGO_PAYMENT_PROVIDERS || "none";
-const stripeEnabled = ["stripe", "both"].includes(providers);
-const flwEnabled = ["flutterwave", "both"].includes(providers);
+const stripeEnabled = providers === "stripe";
 const stripeKey = stripeEnabled ? defineSecret("STRIPE_SECRET_KEY") : null;
 const stripeWebhook = stripeEnabled
   ? defineSecret("STRIPE_WEBHOOK_SECRET")
   : null;
-const flwKey = flwEnabled ? defineSecret("FLUTTERWAVE_SECRET_KEY") : null;
-const flwHash = flwEnabled ? defineSecret("FLUTTERWAVE_WEBHOOK_HASH") : null;
 const runtimeAccount = defineString("WAYGO_SERVICE_ACCOUNT");
 const options = {
   region: "us-central1",
@@ -83,7 +80,6 @@ async function handle(request, checkout = null) {
     const gateways = checkout
       ? createGateways({
           stripeKey: checkout === "STRIPE" ? stripeKey.value() : "",
-          flutterwaveKey: checkout === "FLUTTERWAVE" ? flwKey.value() : "",
           returnUrl: returnUrl.value(),
         })
       : {};
@@ -110,31 +106,18 @@ export const waygoStripeCheckout = stripeEnabled
       handle(request, "STRIPE"),
     )
   : undefined;
-export const waygoFlutterwaveCheckout = flwEnabled
-  ? onCall({ ...options, secrets: [flwKey] }, (request) =>
-      handle(request, "FLUTTERWAVE"),
-    )
-  : undefined;
 async function webhook(req, res, provider) {
   if (req.method !== "POST") {
     res.status(405).send("Method not allowed");
     return;
   }
   try {
-    const event =
-      provider === "STRIPE"
-        ? stripeEvent(
-            req.rawBody,
-            req.get("stripe-signature"),
-            stripeKey.value(),
-            stripeWebhook.value(),
-          )
-        : await flutterwaveEvent(
-            req.body,
-            req.get("verif-hash"),
-            flwHash.value(),
-            flwKey.value(),
-          );
+    const event = stripeEvent(
+      req.rawBody,
+      req.get("stripe-signature"),
+      stripeKey.value(),
+      stripeWebhook.value(),
+    );
     if (event) await service().settlePayment(provider, event);
     res.status(200).send("Received");
   } catch (error) {
@@ -159,17 +142,6 @@ export const stripePaymentWebhook = stripeEnabled
         secrets: [stripeKey, stripeWebhook],
       },
       (req, res) => webhook(req, res, "STRIPE"),
-    )
-  : undefined;
-export const flutterwavePaymentWebhook = flwEnabled
-  ? onRequest(
-      {
-        region: "us-central1",
-        serviceAccount: runtimeAccount,
-        maxInstances: 5,
-        secrets: [flwKey, flwHash],
-      },
-      (req, res) => webhook(req, res, "FLUTTERWAVE"),
     )
   : undefined;
 export const paymentReturn = onRequest(

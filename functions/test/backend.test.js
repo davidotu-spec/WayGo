@@ -4,7 +4,7 @@ import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { makeService } from "../src/service.js";
 import { newRide, transition } from "../src/policy.js";
-import { safeEqual, stripeEvent, flutterwaveEvent } from "../src/gateways.js";
+import { stripeEvent } from "../src/gateways.js";
 import Stripe from "stripe";
 
 const alice = {
@@ -25,7 +25,7 @@ const input = {
 };
 const pricing = {
   enabled: true,
-  paymentMethods:["CASH","STRIPE","FLUTTERWAVE"],
+  paymentMethods: ["CASH", "STRIPE"],
   version: "test-v1",
   vehicles: {
     CAR: { baseFare: 60, perKm: 22, perMinute: 3, minimumFare: 100 },
@@ -38,7 +38,7 @@ before(() => {
     "Tests require a Firestore emulator",
   );
   app = initializeApp({ projectId: "demo-waygo-security" }, "backend-tests");
-  db = getFirestore(app,"waygodb");
+  db = getFirestore(app, "waygodb");
 });
 after(async () => {
   await db?.terminate();
@@ -84,25 +84,21 @@ beforeEach(async () => {
     },
   };
   await db.doc("configuration/pricing").set(pricing);
-  await db
-    .doc("driver_onboardings/driver1")
-    .set({
-      approvalStatus: "APPROVED",
-      name: "Driver",
-      phone: "+2207000000",
-      vehicleType: "CAR",
-      vehiclePlate: "PLATE",
-    });
-  await db
-    .doc("driver_locations/driver1")
-    .set({
-      driverId: "driver1",
-      latitude: 13.44,
-      longitude: -16.68,
-      isOnline: true,
-      isAvailable: true,
-      lastUpdated: Date.now(),
-    });
+  await db.doc("driver_onboardings/driver1").set({
+    approvalStatus: "APPROVED",
+    name: "Driver",
+    phone: "+2207000000",
+    vehicleType: "CAR",
+    vehiclePlate: "PLATE",
+  });
+  await db.doc("driver_locations/driver1").set({
+    driverId: "driver1",
+    latitude: 13.44,
+    longitude: -16.68,
+    isOnline: true,
+    isAvailable: true,
+    lastUpdated: Date.now(),
+  });
 });
 const rejects = async (fn, code) => assert.rejects(fn, (e) => e.code === code);
 async function completed() {
@@ -158,7 +154,26 @@ test("server ignores forged fare, owner, role, driver and payment state", async 
   const repeat = await service.call(alice, "createRide", input);
   assert.equal(repeat.verificationPin, r.verificationPin);
 });
-test("invalid geography and unconfigured pricing fail closed", async () => {
+test("unsupported payment providers, invalid geography and unconfigured pricing fail closed", async () => {
+  await db
+    .doc("configuration/pricing")
+    .update({ paymentMethods: ["CASH", "STRIPE", "UNSUPPORTED"] });
+  await rejects(
+    () =>
+      service.call(alice, "quoteRide", {
+        ...input,
+        paymentMethod: "UNSUPPORTED",
+      }),
+    "invalid-argument",
+  );
+  await rejects(
+    () =>
+      service.call(alice, "beginCheckout", {
+        requestId: "ride1",
+        provider: "UNSUPPORTED",
+      }),
+    "invalid-argument",
+  );
   await rejects(
     () =>
       service.call(alice, "createRide", {
@@ -178,15 +193,13 @@ test("ride assignment is atomic under competing drivers", async () => {
   await db
     .doc("driver_onboardings/driver2")
     .set({ approvalStatus: "APPROVED", name: "Driver2", vehicleType: "CAR" });
-  await db
-    .doc("driver_locations/driver2")
-    .set({
-      latitude: 13.44,
-      longitude: -16.68,
-      isOnline: true,
-      isAvailable: true,
-      lastUpdated: Date.now(),
-    });
+  await db.doc("driver_locations/driver2").set({
+    latitude: 13.44,
+    longitude: -16.68,
+    isOnline: true,
+    isAvailable: true,
+    lastUpdated: Date.now(),
+  });
   const results = await Promise.allSettled([
     service.call(driver, "acceptRide", { requestId: "ride1" }),
     service.call({ ...driver, uid: "driver2" }, "acceptRide", {
@@ -409,7 +422,7 @@ test("settlement checks amount, currency, reference and provider; duplicate webh
       "failed-precondition",
     );
   await rejects(
-    () => service.settlePayment("FLUTTERWAVE", event),
+    () => service.settlePayment("UNSUPPORTED", event),
     "failed-precondition",
   );
   await service.settlePayment("STRIPE", event);
@@ -452,40 +465,6 @@ test("Stripe signatures must be genuine; unpaid and unrelated events do not sett
     () => stripeEvent(Buffer.from(payload + " "), signature, key, secret),
     (e) => e.code === "permission-denied",
   );
-});
-test("Flutterwave requires authenticated webhook and independent transaction verification", async () => {
-  assert.equal(safeEqual("", ""), false);
-  await rejects(
-    () =>
-      flutterwaveEvent(
-        { event: "charge.completed", data: { id: 10 } },
-        "bad",
-        "secret",
-        "key",
-      ),
-    "permission-denied",
-  );
-  const event = await flutterwaveEvent(
-    { event: "charge.completed", data: { id: 10, amount: 1 } },
-    "secret",
-    "secret",
-    "key",
-    async () => ({
-      ok: true,
-      json: async () => ({
-        status: "success",
-        data: {
-          id: 10,
-          tx_ref: "server-reference",
-          status: "successful",
-          amount: 150,
-          currency: "GMD",
-        },
-      }),
-    }),
-  );
-  assert.equal(event.amountMinor, 15000);
-  assert.equal(event.reference, "server-reference");
 });
 test("rating requires the real completed passenger and is single-use", async () => {
   await completed();

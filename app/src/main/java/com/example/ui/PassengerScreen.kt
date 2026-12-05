@@ -1751,7 +1751,7 @@ fun HomeScreenContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("CASH", "FLUTTERWAVE", "STRIPE").forEach { method ->
+                            listOf("CASH", "STRIPE").forEach { method ->
                                 Card(
                                     onClick = { selectPaymentMethod = method },
                                     modifier = Modifier.weight(1f),
@@ -2470,7 +2470,7 @@ fun HomeScreenContent(
                                         .testTag("matched_driver_profile_card")
                                 ) {
                                     val tripStatus = activeTrip?.status ?: "ACCEPTED"
-                                    if (tripStatus == "COMPLETED" && activeTrip?.paymentMethod in listOf("STRIPE","FLUTTERWAVE")) {
+                                    if (tripStatus == "COMPLETED" && activeTrip?.paymentMethod == "STRIPE") {
                                         VerifiedRidePayment(activeTrip!!.id,activeTrip!!.paymentMethod)
                                     }
 

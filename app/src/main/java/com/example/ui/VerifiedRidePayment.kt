@@ -35,7 +35,7 @@ fun VerifiedRidePayment(rideId: String, provider: String) {
                 try {
                     val response=SecureBackend.call("beginCheckout",mapOf("requestId" to rideId,"provider" to provider))
                     val uri=Uri.parse(response["url"] as? String ?: error("Invalid checkout URL"))
-                    check(uri.scheme=="https" && uri.host in setOf("checkout.stripe.com","checkout.flutterwave.com")) { "Unrecognized payment provider." }
+                    check(uri.scheme=="https" && uri.host == "checkout.stripe.com") { "Unrecognized payment provider." }
                     context.startActivity(Intent(Intent.ACTION_VIEW,uri))
                     status="Return here after checkout. Payment is confirmed only after server verification."
                 } catch(e:Exception) { status="Unable to start checkout. Please try again or contact support." }

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const dummy =
-  "STRIPE_SECRET_KEY=sk_test_emulator_only\nSTRIPE_WEBHOOK_SECRET=whsec_emulator_only\nFLUTTERWAVE_SECRET_KEY=emulator_only\nFLUTTERWAVE_WEBHOOK_HASH=emulator_only\n";
+  "STRIPE_SECRET_KEY=sk_test_emulator_only\nSTRIPE_WEBHOOK_SECRET=whsec_emulator_only\n";
 const file = new URL("../functions/.secret.local", import.meta.url);
 if (existsSync(file) && readFileSync(file, "utf8") !== dummy)
   throw new Error(

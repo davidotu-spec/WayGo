@@ -129,7 +129,8 @@ export function newRide(input, actor, pricing, now = Date.now()) {
   );
   const paymentMethod = input.paymentMethod ?? "CASH";
   requireThat(
-    ["CASH", "STRIPE", "FLUTTERWAVE"].includes(paymentMethod) && (pricing.paymentMethods || ["CASH"]).includes(paymentMethod),
+    ["CASH", "STRIPE"].includes(paymentMethod) &&
+      (pricing.paymentMethods || ["CASH"]).includes(paymentMethod),
     "invalid-argument",
     "Unsupported payment method.",
   );

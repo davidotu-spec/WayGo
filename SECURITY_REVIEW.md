@@ -20,8 +20,8 @@ The first patch closed public data access, email-based admin escalation, plainte
 
 ## Verification
 
-- 53 Android unit tests passed; debug and release Kotlin compilation succeeded with the real staging Firebase configuration.
-- 46 emulator tests passed across callable authentication, token revocation, transactional rides, quotes, payment signatures/settlement, chat, rules, PIN privacy, ownership and legacy migration.
+- 52 Android unit tests passed; debug and release Kotlin compilation succeeded with the real staging Firebase configuration.
+- 45 emulator tests passed across callable authentication, token revocation, transactional rides, quotes, payment signatures/settlement, chat, rules, PIN privacy, ownership and legacy migration.
 - Resolved Android release runtime graph: 210 Maven artifacts checked against OSV. The original scan found vulnerable transitive Guava; the patched graph returned no matches. Build plugins, native code and vulnerabilities absent from OSV are outside that result.
 - Root and backend npm audits: zero known advisories at verification.
 - Git diff whitespace and JavaScript syntax checks passed.

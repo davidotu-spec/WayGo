@@ -617,14 +617,8 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun testFlutterwavePaymentPayloadGeneration() = runBlocking {
-        assertNull(FlutterwaveManager.initiatePayment(350.0, "rider@example.com", "Rider", "", "trip1"))
-        assertNull(FlutterwaveManager.verifyPayment(123))
-    }
-
-    @Test
     fun testMobileMoneyAndCashPaymentMethods() = runBlocking {
-        val methods = listOf("WAVE", "QMONEY", "AFRIMONEY", "CASH", "STRIPE", "FLUTTERWAVE")
+        val methods = listOf("WAVE", "QMONEY", "AFRIMONEY", "CASH", "STRIPE")
 
         methods.forEachIndexed { index, method ->
             val tripId = "trip_payment_test_$index"
@@ -657,7 +651,7 @@ class ExampleRobolectricTest {
         }
 
         val allTrips = repository.allTripsFlow.first()
-        assertEquals(true, allTrips.size >= 6)
+        assertEquals(true, allTrips.size >= methods.size)
     }
 
     @Test

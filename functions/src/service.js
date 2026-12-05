@@ -530,7 +530,7 @@ export function makeService({
       const rideId = id(input.requestId),
         provider = input.provider;
       requireThat(
-        ["STRIPE", "FLUTTERWAVE"].includes(provider),
+        provider === "STRIPE",
         "invalid-argument",
         "Invalid payment provider.",
       );
@@ -592,10 +592,7 @@ export function makeService({
       if (payment.checkoutUrl)
         return { url: payment.checkoutUrl, requestId: rideId };
       const checkout = await gateway.create(payment, actor);
-      const expectedHost =
-        provider === "STRIPE"
-          ? "checkout.stripe.com"
-          : "checkout.flutterwave.com";
+      const expectedHost = "checkout.stripe.com";
       requireThat(
         typeof checkout.url === "string" &&
           new URL(checkout.url).protocol === "https:" &&
