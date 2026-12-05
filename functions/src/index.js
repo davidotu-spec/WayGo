@@ -23,7 +23,6 @@ const stripeWebhook = stripeEnabled
   : null;
 const runtimeAccount = defineString("WAYGO_SERVICE_ACCOUNT");
 const options = {
-  invoker: "public",
   region: "us-central1",
   serviceAccount: runtimeAccount,
   maxInstances: 10,
@@ -137,7 +136,6 @@ async function webhook(req, res, provider) {
 export const stripePaymentWebhook = stripeEnabled
   ? onRequest(
       {
-        invoker: "public",
         region: "us-central1",
         serviceAccount: runtimeAccount,
         maxInstances: 5,
@@ -148,7 +146,6 @@ export const stripePaymentWebhook = stripeEnabled
   : undefined;
 export const paymentReturn = onRequest(
   {
-    invoker: "public",
     region: "us-central1",
     serviceAccount: runtimeAccount,
     maxInstances: 2,

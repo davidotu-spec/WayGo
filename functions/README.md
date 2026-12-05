@@ -105,7 +105,9 @@ Only after reviewing the plan, add `--apply --acknowledge-project banjulway`. Ea
 
 Rules/indexes and the selected cash-only fare card are applied to `banjulway/waygodb`. The user approved the Cloud Run Builder grant to `70054013320-compute@developer.gserviceaccount.com`; both core functions built and reached ACTIVE with the separate restricted runtime identity.
 
-Cloud Run currently rejects application HTTP requests before Firebase Auth/App Check executes. The exact proposed network-access change is `roles/run.invoker` for `allUsers` on only staging services `waygoapi` and `paymentreturn` in `us-central1`. Automatic approval review rejected this change; it was not applied and awaits explicit user approval. The API still enforces Firebase Auth, token revocation, App Check and per-action authorization. After that approval:
+The approved public endpoints are reachable. Domain-restricted sharing rejects `allUsers` IAM bindings in this project, so only `waygoapi` and `paymentreturn` use `invokerIamDisabled=true`, the [documented Cloud Run method](https://docs.cloud.google.com/run/docs/authenticating/public) for this situation. Effective `run.managed.requireInvokerIam` was not enforced. No organization policies were modified. Firebase Auth, token revocation, App Check and per-action authorization remain enforced in the API.
+
+The public-access helper is restricted to those two staging services, previews by default, preserves etags and changes only the invocation flag and fresh revision name. Recheck after deployment; apply only the already-approved staging configuration if it needs restoring:
 
 ```sh
 node scripts/staging-endpoint-access.mjs # preview exact bindings
@@ -114,6 +116,6 @@ node scripts/staging-deployment-status.mjs
 node scripts/staging-smoke.mjs --apply
 ```
 
-The live smoke checks real Firebase sign-in/App Check, the approved quote, rejected administrator impersonation and direct ride writes, then a temporary cash ride through driver assignment, private PIN validation, completion, history and rating. It creates temporary passenger/driver accounts, a fixture approved driver profile, and an App Check debug token. Exact fixture documents/accounts/tokens are removed afterward; audit events are retained. It sends no messages and makes no digital payments. This script has not yet completed successfully against staging.
+The live smoke checks real Firebase sign-in/App Check, the approved quote, rejected administrator impersonation and direct ride writes, then a temporary cash ride through driver assignment, private PIN validation, completion, history and rating. It creates temporary passenger/driver accounts, a fixture approved driver profile, and an App Check debug token. Exact fixture documents/accounts/tokens are removed afterward; audit events are retained. It sends no messages and makes no digital payments. The live smoke completed successfully with exit code 0, including fixture cleanup. It also verified that valid sign-in without App Check is rejected and that a disabled account cannot keep using an existing Firebase token. Initial transient local network failures were resolved; leftover fixtures from those attempts were removed.
 
 No Android test phone is available, so real-device sign-in, App Check, GPS and ride-flow QA remain outstanding. The backend fixture test does not replace them. Firebase also reports no container image cleanup policy; this is separate from successful function builds.

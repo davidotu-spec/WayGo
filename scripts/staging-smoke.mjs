@@ -51,15 +51,23 @@ async function http(options) {
   return request({ ...options, validateStatus: () => true });
 }
 async function privileged(url, method, data) {
-  return (
-    await operator.request({
-      url,
-      method,
-      data,
-      headers: { "x-goog-user-project": project },
-    })
-  ).data;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return (
+        await operator.request({
+          url,
+          method,
+          data,
+          headers: { "x-goog-user-project": project },
+        })
+      ).data;
+    } catch (error) {
+      if (attempt >= 2 || (error.response && error.response.status < 500))
+        throw error;
+    }
+  }
 }
+
 try {
   const token = randomUUID();
   debugName = (
@@ -108,6 +116,18 @@ try {
   });
   assert.equal(anonymous.data.error?.status, "UNAUTHENTICATED");
   passed.push("anonymous request rejected");
+  const noAppCheck = await http({
+    url,
+    method: "POST",
+    headers: { Authorization: headers.Authorization },
+    data: { data: { action: "session", input: {} } },
+  });
+  assert.equal(
+    noAppCheck.data.error?.status,
+    "UNAUTHENTICATED",
+    "App Check is required even with valid sign-in",
+  );
+  passed.push("valid sign-in without App Check rejected");
   const session = await http({
     url,
     method: "POST",
@@ -291,6 +311,17 @@ try {
     200,
     "passenger rating",
   );
+  await privileged(`${authBase}/accounts:update`, "POST", {
+    localId: uid,
+    disableUser: true,
+  });
+  const disabled = await call(headers, "session");
+  assert.equal(
+    disabled.data.error?.status,
+    "UNAUTHENTICATED",
+    "disabled user's existing token rejected",
+  );
+  passed.push("disabled account's existing Firebase token rejected");
   passed.push(
     "live cash ride: confirmed fare, assignment, private PIN, wrong-PIN denial, transit, completion, history and rating",
   );
@@ -306,11 +337,10 @@ try {
         error instanceof assert.AssertionError
           ? error.message
           : "Live smoke request failed",
-      reason: /^[A-Z_0-9 :.-]+$/.test(
-        error.response?.data?.error?.message || "",
-      )
-        ? error.response.data.error.message
-        : undefined,
+      reason: String(error.response?.data?.error?.message || "")
+        .split(":")[0]
+        .replace(/[^A-Za-z_ -]/g, "")
+        .slice(0, 100),
       stage,
       code: error.code || null,
       causeCode: error.cause?.code || null,
@@ -321,19 +351,29 @@ try {
 } finally {
   // Exact fixture identifiers only; no collection-wide deletes.
   const cleanup = [];
-  if (debugName)
+  function schedule(...jobs) {
     cleanup.push(
+      ...jobs.map((p) =>
+        Promise.resolve(p).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    );
+  }
+  if (debugName)
+    schedule(
       privileged(
         `https://firebaseappcheck.googleapis.com/v1/${debugName}`,
         "DELETE",
       ),
     );
   if (userCreated)
-    cleanup.push(
+    schedule(
       privileged(`${authBase}/accounts:delete`, "POST", { localId: uid }),
     );
   if (driverCreated)
-    cleanup.push(
+    schedule(
       privileged(`${authBase}/accounts:delete`, "POST", { localId: driverUid }),
     );
   for (const collection of [
@@ -344,8 +384,8 @@ try {
     "ride_pins",
     "trips_history",
   ])
-    cleanup.push(db.doc(`${collection}/${rideId}`).delete());
-  cleanup.push(
+    schedule(db.doc(`${collection}/${rideId}`).delete());
+  schedule(
     db.doc(`trip_ratings/rating_${rideId}`).delete(),
     db.doc(`_passenger_state/${uid}`).delete(),
     db.doc(`driver_onboardings/${driverUid}`).delete(),
@@ -357,9 +397,9 @@ try {
     .startAt(uid)
     .endAt(uid + "\uf8ff")
     .get();
-  cleanup.push(...rateDocs.docs.map((d) => d.ref.delete()));
+  schedule(...rateDocs.docs.map((d) => d.ref.delete()));
   const results = await Promise.allSettled(cleanup);
-  if (results.some((r) => r.status === "rejected")) {
+  if (results.some((r) => r.status === "rejected" || r.value !== true)) {
     console.error(
       "Fixture cleanup incomplete; inspect temporary staging smoke resources.",
     );
