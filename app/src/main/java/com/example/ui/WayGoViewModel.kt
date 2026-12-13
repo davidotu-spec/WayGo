@@ -1211,7 +1211,7 @@ class WayGoViewModel(
         passengerRideListener = FirestoreRideService.listenToRideRequest(tripId) { remote ->
             if (remote != null) viewModelScope.launch {
                 repository.saveTrip(remote.trip())
-                if(remote.driverId!=null) repository.saveDriver(DriverEntity(id=remote.driverId,name=remote.driverName.orEmpty(),phone=remote.driverPhone.orEmpty(),
+                if(remote.driverId!=null && remote.driverId != FirebaseAuthManager.getCurrentUser()?.uid) repository.saveDriver(DriverEntity(id=remote.driverId,name=remote.driverName.orEmpty(),phone=remote.driverPhone.orEmpty(),
                     vehicleType=remote.vehicleType,vehiclePlate=remote.vehiclePlate.orEmpty(),rating=0f,approvalStatus="APPROVED",isOnline=true,currentLat=0.0,currentLng=0.0,driverLicense=""))
                 if (remote.driverId != null && remote.status in listOf("ACCEPTED","ARRIVED","EN_ROUTE")) {
                     try {
@@ -1531,14 +1531,28 @@ class WayGoViewModel(
     }
 
     // DRIVER CONTROLS
-    fun publishAvailability(driverId:String,lat:Double,lng:Double,online:Boolean) {
-        viewModelScope.launch {
-            try {
-                SecureBackend.call("updateLocation",mapOf("latitude" to lat,"longitude" to lng,"isOnline" to online))
-                val uid=FirebaseAuthManager.getCurrentUser()?.uid ?: return@launch
-                repository.updateDriverLocation(uid,lat,lng);repository.updateDriverOnlineStatus(uid,online)
-            } catch(e:Exception){_driverAuthError.value="Unable to update your availability."}
-        }
+    suspend fun setDriverAvailability(driverId: String, lat: Double, lng: Double, online: Boolean): Boolean {
+        if (FirebaseAuthManager.getCurrentUser()?.uid != driverId || driverId.isBlank()) return false
+        return try {
+            SecureBackend.call("updateLocation", mapOf("latitude" to lat, "longitude" to lng, "isOnline" to online))
+            if (FirebaseAuthManager.getCurrentUser()?.uid != driverId) return false
+            repository.updateDriverLocation(driverId, lat, lng)
+            repository.updateDriverOnlineStatus(driverId, online)
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { _driverAuthError.value = "The server could not update your availability."; false }
+    }
+
+    fun publishAvailability(driverId: String, lat: Double, lng: Double, online: Boolean) {
+        viewModelScope.launch { setDriverAvailability(driverId, lat, lng, online) }
+    }
+
+    suspend fun performDriverRideAction(driverId: String, tripId: String, status: String? = null, pin: String? = null): Boolean {
+        if (FirebaseAuthManager.getCurrentUser()?.uid != driverId || driverId.isBlank()) return false
+        val success = applyServerRide(if (status == null) "acceptRide" else "transitionRide", tripId, status, pin)
+        if (success && status == null) listenToPassengerActiveRide(tripId)
+        if (success && status == "COMPLETED") refreshTripHistoryFromFirestore()
+        return success
     }
 
     suspend fun toggleDriverOnlineStateSync(driverId: String, isOnline: Boolean) {
