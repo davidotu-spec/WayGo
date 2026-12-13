@@ -865,6 +865,7 @@ fun HomeScreenContent(
                                     pickupLocation = currentPickup,
                                     destinationLocation = currentDropoff,
                                     onPickupChanged = { loc ->
+                                        awaitingCurrentLocation = false
                                         pickupName = loc.name
                                         pCoordinates = GLocation(loc.name, loc.latitude, loc.longitude)
                                     },
@@ -895,6 +896,7 @@ fun HomeScreenContent(
                                     dropoffLng = dCoordinates?.lng,
                                     mapPickingMode = mapPickingMode,
                                     onSetPickupLocation = { name, lat, lng ->
+                                        awaitingCurrentLocation = false
                                         pickupName = name
                                         pCoordinates = GLocation(name, lat, lng)
                                         mapPickingMode = null
@@ -946,6 +948,7 @@ fun HomeScreenContent(
                     loading = isLoadingQuote,
                     error = bookingError,
                     onPickup = {
+                        awaitingCurrentLocation = false
                         pickupName = it.name
                         pCoordinates = it
                         bookingError = null
@@ -956,6 +959,7 @@ fun HomeScreenContent(
                         bookingError = null
                     },
                     onSwap = {
+                        awaitingCurrentLocation = false
                         val name = pickupName
                         val point = pCoordinates
                         pickupName = dropoffName
