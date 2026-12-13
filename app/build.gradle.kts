@@ -14,8 +14,8 @@ android {
     applicationId = "com.aistudio.wayGo.kxmpzq"
     minSdk = libs.versions.minSdk.get().toInt()
     targetSdk = libs.versions.targetSdk.get().toInt()
-    versionCode = 3
-    versionName = "3.0"
+    versionCode = 25
+    versionName = "25.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     manifestPlaceholders["MAPS_API_KEY"] = "AIza_MAPS_API_KEY_PLACEHOLDER"
