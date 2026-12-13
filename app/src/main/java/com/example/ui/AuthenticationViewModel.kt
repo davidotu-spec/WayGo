@@ -56,10 +56,10 @@ class AuthenticationViewModel(
     private val _isDriverLoggedIn = MutableStateFlow(false)
     val isDriverLoggedIn: StateFlow<Boolean> = _isDriverLoggedIn.asStateFlow()
 
-    private val _driverEmail = MutableStateFlow("driver.alieu@waygo.com")
+    private val _driverEmail = MutableStateFlow("")
     val driverEmail: StateFlow<String> = _driverEmail.asStateFlow()
 
-    private val _driverPassword = MutableStateFlow("driver123")
+    private val _driverPassword = MutableStateFlow("")
     val driverPassword: StateFlow<String> = _driverPassword.asStateFlow()
 
     private val _isDriverAuthenticating = MutableStateFlow(false)
@@ -68,7 +68,7 @@ class AuthenticationViewModel(
     private val _driverAuthError = MutableStateFlow("")
     val driverAuthError: StateFlow<String> = _driverAuthError.asStateFlow()
 
-    private val _activeDriverId = MutableStateFlow("drv_alieu")
+    private val _activeDriverId = MutableStateFlow(FirebaseAuthManager.getCurrentUser()?.uid.orEmpty())
     val activeDriverId: StateFlow<String> = _activeDriverId.asStateFlow()
 
     // Account verification dialog state
@@ -96,20 +96,21 @@ class AuthenticationViewModel(
     }
 
     private fun checkCurrentUserSession() {
-        val currentUser = FirebaseAuthManager.getCurrentUser()
-        if (currentUser != null) {
-            val email = currentUser.email
-            Log.i(tag, "Existing Firebase session detected for user: ${currentUser.uid}, email: $email")
-            // Role may be restored or defaulted
-            val savedRole = sharedPrefs?.getString("active_user_role", "PASSENGER") ?: "PASSENGER"
-            _selectedRole.value = savedRole
-            if (savedRole == "DRIVER") {
-                _isDriverLoggedIn.value = true
-                _driverEmail.value = email ?: "driver@waygo.com"
-            } else {
-                _isPassengerLoggedIn.value = true
-            }
-            _authState.value = AuthUiState.Authenticated(savedRole, email, currentUser.displayName)
+        val user=FirebaseAuthManager.getCurrentUser() ?: return
+        if(!user.isEmailVerified&&user.phoneNumber.isNullOrBlank()) {
+            _pendingVerificationEmail.value=user.email.orEmpty()
+            _pendingVerificationRole.value="PASSENGER"
+            _isVerificationPending.value=true
+            _verificationMessage.value="Open the Firebase verification link in your email, then continue."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val session=SecureBackend.call("session");val role=session.string("role")
+                _selectedRole.value=if(role=="DRIVER") "DRIVER" else "PASSENGER";_activeDriverId.value=user.uid
+                _isDriverLoggedIn.value=role=="DRIVER";_isPassengerLoggedIn.value=role!="DRIVER"
+                _authState.value=AuthUiState.Authenticated(role,user.email,user.displayName)
+            }catch(e:Exception){_passengerAuthError.value="Unable to load your verified account."}
         }
     }
 
@@ -136,62 +137,11 @@ class AuthenticationViewModel(
     // ==========================================
 
     fun loginPassengerWithEmail(email: String, pass: String) {
-        val validation = AuthValidator.validateEmail(email)
-        if (!validation.isValid) {
-            _passengerAuthError.value = validation.errorMessage ?: "Please enter a valid email address."
-            return
-        }
-        val cleanEmail = validation.normalizedValue ?: AuthValidator.normalizeEmail(email)
-        val cleanPass = pass
-        if (cleanPass.isBlank()) {
-            _passengerAuthError.value = "Please enter your password."
-            return
-        }
-
-        _passengerAuthError.value = ""
-        _isPassengerAuthenticating.value = true
-        _authState.value = AuthUiState.Loading
-
-        viewModelScope.launch {
-            FirebaseAuthManager.signInWithEmail(
-                email = cleanEmail,
-                pass = cleanPass,
-                onSuccess = {
-                    _isPassengerLoggedIn.value = true
-                    _selectedRole.value = "PASSENGER"
-                    _isPassengerAuthenticating.value = false
-                    _passengerAuthError.value = ""
-                    _authState.value = AuthUiState.Authenticated("PASSENGER", cleanEmail, null)
-
-                    val formattedName = cleanEmail.substringBefore("@")
-                        .replace(".", " ")
-                        .split(" ")
-                        .joinToString(" ") { word -> word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() } }
-
-                    viewModelScope.launch {
-                        val currentProf = repository.userProfileFlow.firstOrNull()
-                        repository.saveUserProfile(
-                            UserProfileEntity(
-                                id = "current_passenger",
-                                name = formattedName.ifBlank { currentProf?.name ?: "John Doe" },
-                                phone = currentProf?.phone ?: "+220 7712345",
-                                email = cleanEmail,
-                                gender = currentProf?.gender ?: "Male",
-                                mobileMoneyNumber = currentProf?.mobileMoneyNumber ?: "+220 7712345",
-                                savedHome = currentProf?.savedHome ?: "Westfield Monument, Serrekunda",
-                                savedWork = currentProf?.savedWork ?: "Banjul Sea Port",
-                                avatarIndex = currentProf?.avatarIndex ?: 0
-                            )
-                        )
-                    }
-                },
-                onError = { errorMsg ->
-                    _isPassengerAuthenticating.value = false
-                    _passengerAuthError.value = errorMsg
-                    _authState.value = AuthUiState.Error(errorMsg)
-                }
-            )
-        }
+        _isPassengerAuthenticating.value=true
+        FirebaseAuthManager.signInWithEmail(email,pass,onSuccess={
+            _isPassengerAuthenticating.value=false
+            checkCurrentUserSession()
+        },onError={_isPassengerAuthenticating.value=false;_passengerAuthError.value=it})
     }
 
     fun registerPassengerWithEmail(
@@ -273,7 +223,17 @@ class AuthenticationViewModel(
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        onError("Google sign-in requires a Google account credential. Please use email sign-in until Google Credential Manager is configured.")
+        val user = FirebaseAuthManager.getCurrentUser()
+        if (user == null || user.email != googleEmail || !user.isEmailVerified || user.providerData.none { it.providerId == "google.com" }) {
+            onError("Choose a Google account using the secure sign-in dialog."); return
+        }
+        viewModelScope.launch {
+            repository.saveUserProfile(UserProfileEntity(name = user.displayName.orEmpty(), phone = user.phoneNumber.orEmpty(), email = user.email.orEmpty(), savedHome = "", savedWork = ""))
+                    _isPassengerLoggedIn.value = true
+                    _selectedRole.value = "PASSENGER"
+                    _authState.value = AuthUiState.Authenticated("PASSENGER",user.email,user.displayName)
+            onSuccess()
+        }
     }
 
     // ==========================================
@@ -286,60 +246,20 @@ class AuthenticationViewModel(
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
-        val cleanEmail = email.trim()
-        val cleanPass = pass
-        if (cleanEmail.isBlank()) {
-            val err = "Please enter your driver account email."
-            _driverAuthError.value = err
-            onError(err)
-            return
-        }
-        if (cleanPass.isBlank()) {
-            val err = "Please enter your password."
-            _driverAuthError.value = err
-            onError(err)
-            return
-        }
-
-        _driverAuthError.value = ""
-        _isDriverAuthenticating.value = true
-        _authState.value = AuthUiState.Loading
-
-        viewModelScope.launch {
-            FirebaseAuthManager.signInWithEmail(
-                email = cleanEmail,
-                pass = cleanPass,
-                onSuccess = {
-                    _isDriverLoggedIn.value = true
-                    _selectedRole.value = "DRIVER"
-                    _driverEmail.value = cleanEmail
-                    _isDriverAuthenticating.value = false
-                    _driverAuthError.value = ""
-                    _driverPassword.value = ""
-                    _authState.value = AuthUiState.Authenticated("DRIVER", cleanEmail, null)
-
-                    viewModelScope.launch {
-                        val allDrvs = repository.allDriversFlow.firstOrNull() ?: emptyList()
-                        val matchingDriver = allDrvs.firstOrNull { drv ->
-                            cleanEmail.contains(drv.name.substringBefore(" "), ignoreCase = true) ||
-                            (cleanEmail.contains("alieu") && drv.id == "drv_alieu") ||
-                            (cleanEmail.contains("fatou") && drv.id == "drv_fatou") ||
-                            (cleanEmail.contains("modou") && drv.id == "drv_modou")
-                        } ?: allDrvs.firstOrNull()
-                        if (matchingDriver != null) {
-                            _activeDriverId.value = matchingDriver.id
-                        }
-                    }
+        _isDriverAuthenticating.value=true
+        FirebaseAuthManager.signInWithEmail(email,pass,onSuccess={
+            val user=FirebaseAuthManager.getCurrentUser()
+            if(user==null){ _isDriverAuthenticating.value=false;onError("No authenticated user.") }
+            else user.getIdToken(true).addOnCompleteListener { task ->
+                _isDriverAuthenticating.value=false
+                _driverPassword.value=""
+                val role=if(task.isSuccessful) task.result?.claims?.get("role") else null
+                if(role=="DRIVER" && (user.isEmailVerified || !user.phoneNumber.isNullOrBlank())) {
+                    _activeDriverId.value=user.uid;_isDriverLoggedIn.value=true;_selectedRole.value="DRIVER"
                     onSuccess()
-                },
-                onError = { errorMsg ->
-                    _isDriverAuthenticating.value = false
-                    _driverAuthError.value = errorMsg
-                    _authState.value = AuthUiState.Error(errorMsg)
-                    onError(errorMsg)
-                }
-            )
-        }
+                } else { _driverAuthError.value="A verified, approved driver account is required.";onError(_driverAuthError.value) }
+            }
+        },onError={ _isDriverAuthenticating.value=false;_driverAuthError.value=it;onError(it) })
     }
 
     fun registerDriverWithEmail(
@@ -352,91 +272,22 @@ class AuthenticationViewModel(
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
-        val cleanEmail = email.trim()
-        val cleanPass = pass
-        if (cleanEmail.isBlank()) {
-            _driverAuthError.value = "Please enter your driver account email."
-            onError("Please enter your driver account email.")
-            return
-        }
-        if (cleanPass.isBlank() || cleanPass.length < 6) {
-            _driverAuthError.value = "Password must be at least 6 characters."
-            onError("Password must be at least 6 characters.")
-            return
-        }
-        val effectiveName = if (name.isNotBlank()) {
-            name.trim()
-        } else {
-            cleanEmail.substringBefore("@")
-                .replace(".", " ")
-                .replace("_", " ")
-                .replace("-", " ")
-                .split(" ")
-                .filter { it.isNotBlank() }
-                .joinToString(" ") { word -> word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() } }
-                .ifBlank { "Fleet Driver" }
-        }
-
-        _driverAuthError.value = ""
-        _isDriverAuthenticating.value = true
-        _authState.value = AuthUiState.Loading
-
-        viewModelScope.launch {
-            FirebaseAuthManager.createUserWithEmail(
-                email = cleanEmail,
-                pass = cleanPass,
-                onSuccess = {
-                    val newDriverId = "drv_${System.currentTimeMillis()}"
-                    val newDriver = DriverEntity(
-                        id = newDriverId,
-                        name = effectiveName,
-                        phone = "+220 7123456",
-                        vehicleType = vehicleType.ifBlank { "Taxi Sedan" },
-                        vehiclePlate = vehiclePlate.ifBlank { "BJL 9988 X" },
-                        rating = 5.0f,
-                        approvalStatus = "APPROVED",
-                        isOnline = true,
-                        currentLat = 13.4549,
-                        currentLng = -16.5790,
-                        driverLicense = licenseNum.ifBlank { "GAM-DL-9082" },
-                        isVerified = true
-                    )
-                    viewModelScope.launch {
-                        repository.saveDriver(newDriver)
-                        _activeDriverId.value = newDriverId
-                        _driverEmail.value = cleanEmail
-                        _isDriverAuthenticating.value = false
-                        _driverAuthError.value = ""
-                        _driverPassword.value = ""
-                        val currentUid = FirebaseAuthManager.getCurrentUser()?.uid ?: newDriverId
-                        triggerProfileCompletionPrompt(
-                            uid = currentUid,
-                            email = cleanEmail,
-                            initialName = effectiveName,
-                            initialPhone = "+220 7123456",
-                            role = "DRIVER"
-                        )
-                        triggerAccountVerification(cleanEmail, "DRIVER", onComplete = onSuccess)
-                    }
-                },
-                onError = { errorMsg ->
-                    if (errorMsg.contains("already in use", ignoreCase = true) || errorMsg.contains("email-already-in-use", ignoreCase = true)) {
-                        // Driver account already exists: seamlessly log them in with provided credentials!
-                        loginDriverWithEmail(
-                            email = cleanEmail,
-                            pass = cleanPass,
-                            onSuccess = onSuccess,
-                            onError = onError
-                        )
-                    } else {
-                        _isDriverAuthenticating.value = false
-                        _driverAuthError.value = errorMsg
-                        _authState.value = AuthUiState.Error(errorMsg)
-                        onError(errorMsg)
-                    }
-                }
-            )
-        }
+        _isDriverAuthenticating.value=true
+        FirebaseAuthManager.createUserWithEmail(email,pass,onSuccess={
+            val user=FirebaseAuthManager.getCurrentUser()
+            if(user==null){ _isDriverAuthenticating.value=false;onError("Registration returned no user.") }
+            else {
+                user.updateProfile(com.google.firebase.auth.UserProfileChangeRequest.Builder().setDisplayName(name.trim()).build())
+                FirebaseAuthManager.sendEmailVerification()
+                FirestoreManager.saveDriverOnboarding(user.uid,name.trim(),user.phoneNumber.orEmpty(),vehicleType,vehiclePlate,licenseNum,"",onComplete={ ok ->
+                    _isDriverAuthenticating.value=false
+                    _driverPassword.value=""
+                    val message=if(ok) "Application submitted. Verify your email and wait for driver approval before signing in as a driver." else "Account created, but the driver application was not submitted. Verify your email and retry onboarding."
+                    _driverAuthError.value=message
+                    onError(message)
+                })
+            }
+        },onError={_isDriverAuthenticating.value=false;_driverAuthError.value=it;onError(it)})
     }
 
     fun loginOrRegisterDriverWithGoogle(
@@ -450,7 +301,18 @@ class AuthenticationViewModel(
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        onError("Google sign-in requires a Google account credential. Please use email sign-in until Google Credential Manager is configured.")
+        val user = FirebaseAuthManager.getCurrentUser()
+        if (user == null || user.email != googleEmail || !user.isEmailVerified || user.providerData.none { it.providerId == "google.com" }) {
+            onError("Choose a Google account using the secure sign-in dialog."); return
+        }
+        viewModelScope.launch {
+            repository.saveUserProfile(UserProfileEntity(name = user.displayName.orEmpty(), phone = user.phoneNumber.orEmpty(), email = user.email.orEmpty(), savedHome = "", savedWork = ""))
+                    FirestoreManager.saveDriverOnboarding(user.uid,user.displayName.orEmpty(),user.phoneNumber ?: pass,vehicleType,vehiclePlate,licenseNum,"",onComplete = { ok ->
+                        if (ok) onSuccess() else onError("Unable to submit driver onboarding. Sign in to your approved account or complete your verified phone profile.")
+                    })
+                    return@launch
+            onSuccess()
+        }
     }
 
     // ==========================================
@@ -514,8 +376,7 @@ class AuthenticationViewModel(
             val role = _pendingVerificationRole.value
             _isVerificationPending.value = false
             if (role == "DRIVER") {
-                _isDriverLoggedIn.value = true
-                _selectedRole.value = "DRIVER"
+                checkCurrentUserSession()
             } else {
                 _isPassengerLoggedIn.value = true
                 _selectedRole.value = "PASSENGER"

@@ -22,3 +22,14 @@ node_modules/
 *.jks
 *.keystore
 service-account*.json
+
+functions/.env*
+!functions/.env.example
+.firebase/
+*.migration-plan.json
+
+functions/.secret.local
+
+firebase.staging.generated.json
+
+/app/google-services.json

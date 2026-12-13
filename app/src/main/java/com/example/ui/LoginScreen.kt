@@ -139,6 +139,8 @@ fun LoginScreen(
         )
     }
 
+    var showPhoneDialog by remember { mutableStateOf(false) }
+    if(showPhoneDialog) PhoneSignInDialog(activity,{showPhoneDialog=false},{showPhoneDialog=false;onAuthSuccess("PASSENGER")})
     var showGoogleAuthDialog by remember { mutableStateOf(false) }
 
     if (showGoogleAuthDialog) {
@@ -294,6 +296,7 @@ fun LoginScreen(
             }
 
             // Modern Multi-Provider Card for Firebase Auth
+            TextButton(onClick={showPhoneDialog=true}) { Text("Sign in with phone") }
             ModernSignInProvidersCard(
                 userRole = selectedRole,
                 activeRole = selectedRole,
@@ -305,13 +308,7 @@ fun LoginScreen(
                 isDark = false,
                 isAuthenticating = currentIsAuthenticating,
                 onGoogleAuthClick = { showGoogleAuthDialog = true },
-                onAppleAuthClick = {
-                    if (selectedRole == "DRIVER") {
-                        authViewModel.loginDriverWithEmail("apple.driver@waygo.com", "driver123")
-                    } else {
-                        authViewModel.loginPassengerWithEmail("apple.passenger@waygo.com", "passenger123")
-                    }
-                },
+                onAppleAuthClick = { android.widget.Toast.makeText(context,"Apple sign-in is not configured. Use Google, phone or email.",android.widget.Toast.LENGTH_SHORT).show() },
                 onEmailLoginSubmit = { email, pass ->
                     if (selectedRole == "DRIVER") {
                         authViewModel.loginDriverWithEmail(email, pass)

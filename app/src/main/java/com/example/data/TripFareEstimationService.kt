@@ -19,7 +19,7 @@ data class FareEstimateResult(
     val finalFareGmd: Int,
     val vehicleType: String, // "CAR" or "TRICYCLE"
     val vehicleDisplayName: String,
-    val fareGuaranteeMessage: String = "Guaranteed local fare calculated before booking confirmation"
+    val fareGuaranteeMessage: String = "Estimate only. Confirm the current fare before booking."
 )
 
 /**

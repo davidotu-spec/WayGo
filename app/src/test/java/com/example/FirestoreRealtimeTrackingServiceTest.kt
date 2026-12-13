@@ -57,9 +57,7 @@ class FirestoreRealtimeTrackingServiceTest {
         })
 
         assertNull(registration)
-        assertNotNull(receivedRequest)
-        assertEquals("req_test_123", receivedRequest?.requestId)
-        assertEquals("SEARCHING", receivedRequest?.status)
+        assertNull("Offline data must not fabricate a ride", receivedRequest)
     }
 
     @Test
@@ -72,8 +70,6 @@ class FirestoreRealtimeTrackingServiceTest {
         })
 
         assertNull(registration)
-        assertNotNull(receivedLocation)
-        assertEquals("drv_test_456", receivedLocation?.driverId)
-        assertTrue(receivedLocation?.isOnline == true)
+        assertNull("Offline data must not fabricate a driver", receivedLocation)
     }
 }

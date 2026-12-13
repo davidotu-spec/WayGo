@@ -271,7 +271,8 @@ fun DriverScreen(
 
     // Automated demand surge simulation engine
     LaunchedEffect(currentDriver?.isOnline, currentDriver?.id) {
-        if (currentDriver?.isOnline == true && currentDriver != null) {
+        if (false) {
+            // Demand events must come from the backend.
             // Wait 15 seconds before triggering first simulated surge to avoid overwhelming on launch
             delay(15000L)
             while (true) {
@@ -602,7 +603,15 @@ fun DriverScreen(
                                     Switch(
                                         checked = currentDriver.isOnline,
                                         onCheckedChange = { isChecked ->
-                                            viewModel.toggleDriverOnlineState(currentDriver.id, isChecked)
+                                            if(isChecked) {
+                                                if(!com.example.data.DriverFusedLocationTracker.hasLocationPermission(context)) {
+                                                    locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION))
+                                                } else {
+                                                    com.example.data.DriverFusedLocationTracker.requestOneShotLocation(context) { loc ->
+                                                        if(loc!=null) viewModel.publishAvailability(currentDriver.id,loc.latitude,loc.longitude,true)
+                                                    }
+                                                }
+                                            } else viewModel.toggleDriverOnlineState(currentDriver.id,false)
                                         },
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = Color.White,

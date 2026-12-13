@@ -46,9 +46,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            val sessionUid by com.example.data.SessionIdentity.uid.collectAsState()
+            val sessionOwner = remember(sessionUid) { object : androidx.lifecycle.ViewModelStoreOwner {
+                override val viewModelStore = androidx.lifecycle.ViewModelStore()
+            } }
+            DisposableEffect(sessionOwner) { onDispose { sessionOwner.viewModelStore.clear() } }
+            CompositionLocalProvider(androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides sessionOwner) {
+            key(sessionUid) {
             // Fetch lazy initialized repo from application class
             val app = application as WayGoApplication
-            val sharedPrefs = app.getSharedPreferences("waygo_prefs", android.content.Context.MODE_PRIVATE)
+            val sharedPrefs = app.getSharedPreferences("waygo_prefs_${com.example.data.SessionIdentity.cacheKey(sessionUid)}", android.content.Context.MODE_PRIVATE)
             val factory = WayGoViewModelFactory(app.repository, sharedPrefs)
             val viewModel: WayGoViewModel = viewModel(factory = factory)
             currentViewModel = viewModel
@@ -82,6 +89,8 @@ class MainActivity : ComponentActivity() {
                 ) {
                     WayGoMasterApp(viewModel = viewModel, authViewModel = authViewModel)
                 }
+            }
+            }
             }
         }
     }

@@ -2,7 +2,8 @@
   "name": "waygo-security-tests",
   "private": true,
   "scripts": {
-    "test:security": "firebase emulators:exec --project demo-waygo-security --only firestore 'node --test security-tests/*.test.mjs'"
+    "test:security": "firebase emulators:exec --project demo-waygo-security --only auth,firestore,functions 'node --test --test-concurrency=1 functions/test/*.test.js security-tests/*.test.mjs'",
+    "pretest:security": "node scripts/prepare-emulator-tests.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.0",
@@ -16,8 +17,9 @@
     "@grpc/grpc-js": "^1.13.6",
     "@opentelemetry/core": "^2.8.0",
     "glob": "^15.0.0",
-    "minimatch": "^11.0.10",
     "tar": "^8.0.0",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "minimatch@^3.0.4": "^3.1.5",
+    "minimatch@^5.1.0": "^5.1.8"
   }
 }

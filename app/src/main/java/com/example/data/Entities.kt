@@ -8,11 +8,11 @@ data class UserProfileEntity(
     @PrimaryKey val id: String = "current_passenger",
     val name: String,
     val phone: String,
-    val email: String = "johndoe@example.com",
+    val email: String = "",
     val gender: String = "Not Specified",
     val mobileMoneyNumber: String = "",
-    val savedHome: String = "Kairaba Avenue, Serrekunda",
-    val savedWork: String = "Albert Market, Banjul",
+    val savedHome: String = "",
+    val savedWork: String = "",
     val avatarIndex: Int = 0,
     val photoUri: String? = null,
     val isPaymentLinked: Boolean = false,
@@ -59,7 +59,7 @@ data class TripEntity(
     val tipGmd: Int = 0,
     val timestamp: Long = System.currentTimeMillis(),
     val commissionGmd: Int = 0,
-    val verificationPin: String = "4829",
+    val verificationPin: String = "",
     val preferences: String = ""
 )
 

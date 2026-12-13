@@ -31,6 +31,8 @@ object FirebaseAuthManager {
     // Safe retrieve of the FirebaseAuth instance. If google-services.json is missing or
     // Firebase is not properly initialized, we catch the exception and report authentication unavailable.
     val firebaseAuth: FirebaseAuth? by lazy {
+        // Unit tests fail closed and cannot send credentials or create users in a real Firebase project.
+        if (android.os.Build.FINGERPRINT == "robolectric") return@lazy null
         try {
             FirebaseAuth.getInstance()
         } catch (e: Exception) {
@@ -159,7 +161,10 @@ object FirebaseAuthManager {
             return
         }
         auth.createUserWithEmailAndPassword(cleanEmail, cleanPass)
-            .addOnSuccessListener { onSuccess() }
+            .addOnSuccessListener { result ->
+                result.user?.sendEmailVerification()
+                onSuccess()
+            }
             .addOnFailureListener { onError("Registration failed. Please try again or sign in to your existing account.") }
     }
 
@@ -175,7 +180,7 @@ object FirebaseAuthManager {
             .setUrl(redirectUrl)
             .setHandleCodeInApp(true)
             .setAndroidPackageName(
-                "com.aistudio.waygo.kxmpzq",
+                com.example.BuildConfig.APPLICATION_ID,
                 false, // installIfNotAvailable
                 null   // minimumVersion
             )
@@ -419,6 +424,30 @@ object FirebaseAuthManager {
             "DRIVER" -> "DRIVER"
             else -> "PASSENGER"
         }
+    }
+
+    fun verifyPhoneNumber(activity: Activity, phoneNumber: String, onCodeSent: (String) -> Unit,
+        onVerified: () -> Unit, onError: (String) -> Unit) {
+        val auth = firebaseAuth
+        if (auth == null || !phoneNumber.matches(Regex("\\+[1-9][0-9]{7,14}"))) {
+            onError("Enter a valid international phone number with country code."); return
+        }
+        val callbacks = object : com.google.firebase.auth.PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: com.google.firebase.auth.PhoneAuthCredential) {
+                auth.signInWithCredential(credential).addOnSuccessListener { onVerified() }
+                    .addOnFailureListener { onError("Phone sign-in failed.") }
+            }
+            override fun onVerificationFailed(e: com.google.firebase.FirebaseException) { onError("Unable to verify this phone number. Please try again.") }
+            override fun onCodeSent(id: String, token: com.google.firebase.auth.PhoneAuthProvider.ForceResendingToken) { onCodeSent(id) }
+        }
+        com.google.firebase.auth.PhoneAuthProvider.verifyPhoneNumber(com.google.firebase.auth.PhoneAuthOptions.newBuilder(auth)
+            .setPhoneNumber(phoneNumber).setTimeout(60L, java.util.concurrent.TimeUnit.SECONDS).setActivity(activity).setCallbacks(callbacks).build())
+    }
+    fun signInWithCode(verificationId: String, code: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        val auth = firebaseAuth
+        if (auth == null || verificationId.isBlank() || !code.matches(Regex("[0-9]{6}"))) { onError("Enter the six-digit SMS code."); return }
+        val credential = com.google.firebase.auth.PhoneAuthProvider.getCredential(verificationId, code)
+        auth.signInWithCredential(credential).addOnSuccessListener { onSuccess() }.addOnFailureListener { onError("Invalid or expired verification code.") }
     }
 
     /**
