@@ -572,49 +572,56 @@ fun HomeScreenContent(
 
     val simLat by viewModel.simulatedDriverLat.collectAsState()
     val simLng by viewModel.simulatedDriverLng.collectAsState()
-    val firestoreRideRequestStatus by viewModel.firestoreRideRequestStatus.collectAsState()
 
     var pickupName by remember { mutableStateOf("") }
     var dropoffName by remember { mutableStateOf("") }
     var selectVehicleType by remember { mutableStateOf("CAR") } // "CAR", "TRICYCLE"
-    var confirmedQuote by remember { mutableStateOf<com.example.data.ActiveRideRequest?>(null) }
-    if(confirmedQuote!=null) {
-        val quote=confirmedQuote!!
-        AlertDialog(onDismissRequest={confirmedQuote=null},title={Text("Confirm your fare")},
-            text={Text("${quote.pickupName} to ${quote.dropoffName}: ${quote.fareGmd} GMD. Pay after the completed ride using ${quote.paymentMethod}.")},
-            confirmButton={TextButton(onClick={
-                confirmedQuote=null
-                viewModel.initiateBooking(quote.pickupName,quote.dropoffName,quote.vehicleType,quote.paymentMethod,quote.fareGmd,
-                    quote.pickupLat,quote.pickupLng,quote.dropoffLat,quote.dropoffLng,quote.preferences)
-            }){Text("Confirm ride")}},dismissButton={TextButton(onClick={confirmedQuote=null}){Text("Cancel")}})
-    }
-    var selectPaymentMethod by remember { mutableStateOf("CASH") } // "CASH", "WAVE", "AFRICELL", "STRIPE"
-
-    // Stripe State Hookups
     val coroutineScope = rememberCoroutineScope()
-    var isProcessingStripe by remember { mutableStateOf(false) }
-    var isStripeInitiating by remember { mutableStateOf(false) }
-    var stripeStatusMsg by remember { mutableStateOf("") }
-    var stripeUrl by remember { mutableStateOf<String?>(null) }
-
-    var showPickupDropdown by remember { mutableStateOf(false) }
-    var showDropoffDropdown by remember { mutableStateOf(false) }
-
-    var selectedSavedPlaceForOptions by remember { mutableStateOf<com.example.data.SavedPlaceEntity?>(null) }
-    var showAddSavedPlaceDialog by remember { mutableStateOf(false) }
-
-    // Scheduler dialog options
-    var showScheduleDialog by remember { mutableStateOf(false) }
-    var selectedScheduleDate by remember { mutableStateOf("Tomorrow") }
-    var selectedScheduleHour by remember { mutableStateOf("09") }
-    var selectedScheduleMinute by remember { mutableStateOf("00") }
-    var selectedScheduleAmPm by remember { mutableStateOf("AM") }
+    val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var isLoadingQuote by remember { mutableStateOf(false) }
+    var bookingError by remember { mutableStateOf<String?>(null) }
+    var showRouteMap by remember { mutableStateOf(false) }
+    var awaitingCurrentLocation by remember { mutableStateOf(false) }
+    var confirmedQuote by remember { mutableStateOf<com.example.data.ActiveRideRequest?>(null) }
+    confirmedQuote?.let { quote ->
+        AlertDialog(
+            onDismissRequest = { confirmedQuote = null },
+            title = { Text("Review your ride", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column {
+                        Text("${quote.fareGmd} GMD", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = BrandBlueDark)
+                        Text("Confirmed fare · Pay cash after your ride", color = NeutralGray, fontSize = 12.sp)
+                    }
+                    HorizontalDivider()
+                    Text(quote.pickupName, fontWeight = FontWeight.Medium, color = BrandBlueDark)
+                    Icon(Icons.Default.South, null, Modifier.size(16.dp), tint = NeutralGray)
+                    Text(quote.dropoffName, fontWeight = FontWeight.Medium, color = BrandBlueDark)
+                    Text(AVAILABLE_VEHICLE_OPTIONS.firstOrNull { it.typeId == quote.vehicleType }?.displayName ?: quote.vehicleType,
+                        color = BrandBluePrimary, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    confirmedQuote = null
+                    coroutineScope.launch {
+                        isLoadingQuote = true; bookingError = null
+                        try {
+                            viewModel.bookRideSync(quote.pickupName, quote.dropoffName, quote.pickupLat, quote.pickupLng,
+                                quote.dropoffLat, quote.dropoffLng, quote.fareGmd, quote.paymentMethod, quote.vehicleType, preferences = quote.preferences)
+                        } catch(e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch(e: Exception) { bookingError = "We couldn’t confirm your ride. Check your connection and try again." }
+                        finally { isLoadingQuote = false }
+                    }
+                }, shape = RoundedCornerShape(14.dp)) { Text("Confirm ride") }
+            },
+            dismissButton = { TextButton(onClick = { confirmedQuote = null }) { Text("Edit route") } }
+        )
+    }
 
     // Live GPS Location Tracking & Banjul/Kanifing Pickup Identification State
     val context = LocalContext.current
     val locationHelper = com.example.utils.rememberLocationState()
-    val liveTrackingState by com.example.data.LocationTrackingService.trackingState.collectAsState()
-    var selectedRegionFilter by remember { mutableStateOf("ALL") } // "ALL", "BANJUL", "KANIFING", "COASTAL"
 
     // Start high-accuracy location tracking service when permission is available
     DisposableEffect(locationHelper.state.value.isPermissionGranted) {
@@ -630,7 +637,6 @@ fun HomeScreenContent(
     var pCoordinates by remember { mutableStateOf<GLocation?>(null) }
     var dCoordinates by remember { mutableStateOf<GLocation?>(null) }
     var mapPickingMode by remember { mutableStateOf<String?>(null) }
-    var dynamicCalculatedFare by remember { mutableStateOf(150) }
     var useGoogleMapsSdk by remember { mutableStateOf(false) }
     var isMapDropdownExpanded by remember { mutableStateOf(false) }
 
@@ -639,17 +645,18 @@ fun HomeScreenContent(
     val tags = listOf("Safe", "Polite", "Fast", "Clean Car", "Good Music")
     val selectedTags = remember { mutableStateListOf<String>() }
 
-    // Prepopulate inputs with profile details or templates on first mount
-    LaunchedEffect(profile) {
-        if (profile != null && dropoffName.isEmpty()) {
-            pickupName = profile.savedHome
-            val homeMatch = GAMBIA_LOCATIONS.firstOrNull { it.name.startsWith(profile.savedHome.split(",")[0]) }
-            pCoordinates = homeMatch ?: GAMBIA_LOCATIONS[2]
-
-            dropoffName = profile.savedWork
-            val workMatch = GAMBIA_LOCATIONS.firstOrNull { it.name.startsWith(profile.savedWork.split(",")[0]) }
-            dCoordinates = workMatch ?: GAMBIA_LOCATIONS[0]
+    val deviceLocation = locationHelper.state.value
+    LaunchedEffect(deviceLocation, awaitingCurrentLocation) {
+        if (awaitingCurrentLocation && deviceLocation.isPermissionGranted && !deviceLocation.isFallbackLocation) {
+            pickupName = "Current location"
+            pCoordinates = GLocation(pickupName, deviceLocation.latitude, deviceLocation.longitude)
+            bookingError = null
+            awaitingCurrentLocation = false
         }
+    }
+
+    LaunchedEffect(profile) {
+        if (pickupName.isBlank()) GAMBIA_LOCATIONS.firstOrNull { it.name == profile?.savedHome }?.let { pickupName = it.name; pCoordinates = it }
     }
 
     val oneTapDest by viewModel.oneTapBookingDestination.collectAsState()
@@ -663,1694 +670,362 @@ fun HomeScreenContent(
         }
     }
 
-    // Trip Fare Estimation Service computation based on distance between origin and destination
-    val currentFareEstimateResult = remember(pCoordinates, dCoordinates, selectVehicleType) {
-        val pL = pCoordinates?.lat ?: 13.4471
-        val pG = pCoordinates?.lng ?: -16.6791
-        val dL = dCoordinates?.lat ?: 13.4533
-        val dG = dCoordinates?.lng ?: -16.5746
-        TripFareEstimationService.calculateEstimatedFare(
-            originLat = pL,
-            originLng = pG,
-            destLat = dL,
-            destLng = dG,
-            vehicleType = selectVehicleType
-        )
-    }
-
-    val carFareResult = remember(pCoordinates, dCoordinates) {
-        val pL = pCoordinates?.lat ?: 13.4471
-        val pG = pCoordinates?.lng ?: -16.6791
-        val dL = dCoordinates?.lat ?: 13.4533
-        val dG = dCoordinates?.lng ?: -16.5746
-        TripFareEstimationService.calculateEstimatedFare(pL, pG, dL, dG, "CAR")
-    }
-    val tricycleFareResult = remember(pCoordinates, dCoordinates) {
-        val pL = pCoordinates?.lat ?: 13.4471
-        val pG = pCoordinates?.lng ?: -16.6791
-        val dL = dCoordinates?.lat ?: 13.4533
-        val dG = dCoordinates?.lng ?: -16.5746
-        TripFareEstimationService.calculateEstimatedFare(pL, pG, dL, dG, "TRICYCLE")
-    }
-
-    val carFareEstimate = carFareResult.finalFareGmd
-    val tricycleFareEstimate = tricycleFareResult.finalFareGmd
-    val estimatedFare = currentFareEstimateResult.finalFareGmd
-
-    LaunchedEffect(estimatedFare) {
-        dynamicCalculatedFare = estimatedFare
-    }
-
     LazyColumn(
+        state = homeListState,
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .background(Color(0xFFF7F9FC))
+            .padding(horizontal = 20.dp, vertical = 16.dp)
             .testTag("home_screen_col"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Map Display
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("map_container_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = PureWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    // Map Engine Switcher Header (Dropdown)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+        if (activeTrip != null || showRouteMap) {
+            item(key = "route_map") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("map_container_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        // Map Engine Switcher Header (Dropdown)
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (useGoogleMapsSdk) Icons.Default.Place else Icons.Default.Map,
-                                contentDescription = null,
-                                tint = if (useGoogleMapsSdk) ErrorRed else BrandBluePrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Map View",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp,
-                                color = BrandBlueDark
-                            )
-                        }
-
-                        // Map View Mode Dropdown
-                        Box {
-                            Surface(
-                                onClick = { isMapDropdownExpanded = true },
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (useGoogleMapsSdk) ErrorRed.copy(alpha = 0.08f) else BrandBluePrimary.copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, if (useGoogleMapsSdk) ErrorRed.copy(alpha = 0.35f) else BrandBluePrimary.copy(alpha = 0.35f)),
-                                modifier = Modifier.testTag("map_engine_dropdown_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (useGoogleMapsSdk) Icons.Default.Place else Icons.Default.Map,
-                                        contentDescription = null,
-                                        tint = if (useGoogleMapsSdk) ErrorRed else BrandBluePrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (useGoogleMapsSdk) "Google Maps" else "WayGo City Map",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (useGoogleMapsSdk) ErrorRed else BrandBluePrimary
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = "Expand Map Options",
-                                        tint = BrandBlueDark,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-
-                            DropdownMenu(
-                                expanded = isMapDropdownExpanded,
-                                onDismissRequest = { isMapDropdownExpanded = false },
-                                modifier = Modifier.testTag("map_engine_dropdown_menu")
-                            ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Map,
-                                                contentDescription = null,
-                                                tint = BrandBluePrimary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Column {
-                                                Text(
-                                                    text = "WayGo City Map",
-                                                    fontWeight = if (!useGoogleMapsSdk) FontWeight.Bold else FontWeight.Normal,
-                                                    fontSize = 13.sp,
-                                                    color = BrandBlueDark
-                                                )
-                                                Text(
-                                                    text = "Fast vector local navigation",
-                                                    fontSize = 10.5.sp,
-                                                    color = NeutralGray
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onClick = {
-                                        useGoogleMapsSdk = false
-                                        isMapDropdownExpanded = false
-                                    },
-                                    leadingIcon = if (!useGoogleMapsSdk) {
-                                        { Icon(Icons.Default.Check, contentDescription = null, tint = BrandBluePrimary, modifier = Modifier.size(16.dp)) }
-                                    } else null,
-                                    modifier = Modifier.testTag("map_option_vector")
-                                )
-
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Place,
-                                                contentDescription = null,
-                                                tint = ErrorRed,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Column {
-                                                Text(
-                                                    text = "Google Maps",
-                                                    fontWeight = if (useGoogleMapsSdk) FontWeight.Bold else FontWeight.Normal,
-                                                    fontSize = 13.sp,
-                                                    color = BrandBlueDark
-                                                )
-                                                Text(
-                                                    text = "Satellite, live tiles & street map",
-                                                    fontSize = 10.5.sp,
-                                                    color = NeutralGray
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onClick = {
-                                        useGoogleMapsSdk = true
-                                        isMapDropdownExpanded = false
-                                    },
-                                    leadingIcon = if (useGoogleMapsSdk) {
-                                        { Icon(Icons.Default.Check, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(16.dp)) }
-                                    } else null,
-                                    modifier = Modifier.testTag("map_option_google_maps")
-                                )
-                            }
-                        }
-                    }
-
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (useGoogleMapsSdk) {
-                            val currentPickup = remember(pickupName, pCoordinates) {
-                                RideLocation(
-                                    name = pickupName.ifBlank { "Pickup Point" },
-                                    address = pickupName,
-                                    latitude = pCoordinates?.lat ?: 13.4471,
-                                    longitude = pCoordinates?.lng ?: -16.6791
-                                )
-                            }
-                            val currentDropoff = remember(dropoffName, dCoordinates) {
-                                RideLocation(
-                                    name = dropoffName.ifBlank { "Dropoff Destination" },
-                                    address = dropoffName,
-                                    latitude = dCoordinates?.lat ?: 13.4533,
-                                    longitude = dCoordinates?.lng ?: -16.5746
-                                )
-                            }
-                            val driverCoord = remember(simLat, simLng) {
-                                if (simLat != null && simLng != null) LatLng(simLat, simLng) else null
-                            }
-                            GoogleMapsRideSelector(
-                                pickupLocation = currentPickup,
-                                destinationLocation = currentDropoff,
-                                onPickupChanged = { loc ->
-                                    pickupName = loc.name
-                                    pCoordinates = GLocation(loc.name, loc.latitude, loc.longitude)
-                                },
-                                onDestinationChanged = { loc ->
-                                    dropoffName = loc.name
-                                    dCoordinates = GLocation(loc.name, loc.latitude, loc.longitude)
-                                },
-                                driverLatLng = driverCoord,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(340.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
-                        } else {
-                            WayGoMapView(
-                                drivers = drivers,
-                                activeTrip = activeTrip,
-                                simulatedDriverLat = simLat,
-                                simulatedDriverLng = simLng,
-                                passengerLat = pCoordinates?.lat ?: 13.4471,
-                                passengerLng = pCoordinates?.lng ?: -16.6791,
-                                pickupLocationName = pickupName,
-                                pickupLat = pCoordinates?.lat,
-                                pickupLng = pCoordinates?.lng,
-                                dropoffLocationName = dropoffName,
-                                dropoffLat = dCoordinates?.lat,
-                                dropoffLng = dCoordinates?.lng,
-                                mapPickingMode = mapPickingMode,
-                                onSetPickupLocation = { name, lat, lng ->
-                                    pickupName = name
-                                    pCoordinates = GLocation(name, lat, lng)
-                                    mapPickingMode = null
-                                },
-                                onSetDropoffLocation = { name, lat, lng ->
-                                    dropoffName = name
-                                    dCoordinates = GLocation(name, lat, lng)
-                                    mapPickingMode = null
-                                },
-                                onCancelMapPicking = { mapPickingMode = null },
-                                progress = progress,
-                                onSelectDriver = { selectedDriver ->
-                                    selectVehicleType = selectedDriver.vehicleType
-                                    selectedDriverForProfile = selectedDriver
-                                }
-                            )
-                        }
-
-                        SosEmergencyButton(
-                            pLat = pCoordinates?.lat ?: 13.4471,
-                            pLng = pCoordinates?.lng ?: -16.6791,
-                            activeTripId = activeTrip?.id,
                             modifier = Modifier
-                                .zIndex(12f)
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 12.dp, bottom = 12.dp)
-                        )
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (useGoogleMapsSdk) Icons.Default.Place else Icons.Default.Map,
+                                    contentDescription = null,
+                                    tint = if (useGoogleMapsSdk) ErrorRed else BrandBluePrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Map View",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = BrandBlueDark
+                                )
+                            }
+
+                            // Map View Mode Dropdown
+                            Box {
+                                Surface(
+                                    onClick = { isMapDropdownExpanded = true },
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = if (useGoogleMapsSdk) ErrorRed.copy(alpha = 0.08f) else BrandBluePrimary.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, if (useGoogleMapsSdk) ErrorRed.copy(alpha = 0.35f) else BrandBluePrimary.copy(alpha = 0.35f)),
+                                    modifier = Modifier.testTag("map_engine_dropdown_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (useGoogleMapsSdk) Icons.Default.Place else Icons.Default.Map,
+                                            contentDescription = null,
+                                            tint = if (useGoogleMapsSdk) ErrorRed else BrandBluePrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = if (useGoogleMapsSdk) "Google Maps" else "WayGo City Map",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (useGoogleMapsSdk) ErrorRed else BrandBluePrimary
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDropDown,
+                                            contentDescription = "Expand Map Options",
+                                            tint = BrandBlueDark,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = isMapDropdownExpanded,
+                                    onDismissRequest = { isMapDropdownExpanded = false },
+                                    modifier = Modifier.testTag("map_engine_dropdown_menu")
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Map,
+                                                    contentDescription = null,
+                                                    tint = BrandBluePrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = "WayGo City Map",
+                                                        fontWeight = if (!useGoogleMapsSdk) FontWeight.Bold else FontWeight.Normal,
+                                                        fontSize = 13.sp,
+                                                        color = BrandBlueDark
+                                                    )
+                                                    Text(
+                                                        text = "Fast vector local navigation",
+                                                        fontSize = 10.5.sp,
+                                                        color = NeutralGray
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            useGoogleMapsSdk = false
+                                            isMapDropdownExpanded = false
+                                        },
+                                        leadingIcon = if (!useGoogleMapsSdk) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, tint = BrandBluePrimary, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        modifier = Modifier.testTag("map_option_vector")
+                                    )
+
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Place,
+                                                    contentDescription = null,
+                                                    tint = ErrorRed,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column {
+                                                    Text(
+                                                        text = "Google Maps",
+                                                        fontWeight = if (useGoogleMapsSdk) FontWeight.Bold else FontWeight.Normal,
+                                                        fontSize = 13.sp,
+                                                        color = BrandBlueDark
+                                                    )
+                                                    Text(
+                                                        text = "Satellite, live tiles & street map",
+                                                        fontSize = 10.5.sp,
+                                                        color = NeutralGray
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            useGoogleMapsSdk = true
+                                            isMapDropdownExpanded = false
+                                        },
+                                        leadingIcon = if (useGoogleMapsSdk) {
+                                            { Icon(Icons.Default.Check, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        modifier = Modifier.testTag("map_option_google_maps")
+                                    )
+                                }
+                            }
+                            if (activeTrip == null) {
+                                IconButton(onClick = { showRouteMap = false }, modifier = Modifier.testTag("close_route_map")) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close map", tint = NeutralGray)
+                                }
+                            }
+
+                        }
+
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (useGoogleMapsSdk) {
+                                val currentPickup = remember(pickupName, pCoordinates) {
+                                    RideLocation(
+                                        name = pickupName.ifBlank { "Pickup Point" },
+                                        address = pickupName,
+                                        latitude = pCoordinates?.lat ?: 13.4471,
+                                        longitude = pCoordinates?.lng ?: -16.6791
+                                    )
+                                }
+                                val currentDropoff = remember(dropoffName, dCoordinates) {
+                                    RideLocation(
+                                        name = dropoffName.ifBlank { "Dropoff Destination" },
+                                        address = dropoffName,
+                                        latitude = dCoordinates?.lat ?: 13.4533,
+                                        longitude = dCoordinates?.lng ?: -16.5746
+                                    )
+                                }
+                                val driverCoord = remember(simLat, simLng) {
+                                    if (simLat != null && simLng != null) LatLng(simLat, simLng) else null
+                                }
+                                GoogleMapsRideSelector(
+                                    pickupLocation = currentPickup,
+                                    destinationLocation = currentDropoff,
+                                    onPickupChanged = { loc ->
+                                        awaitingCurrentLocation = false
+                                        pickupName = loc.name
+                                        pCoordinates = GLocation(loc.name, loc.latitude, loc.longitude)
+                                    },
+                                    onDestinationChanged = { loc ->
+                                        dropoffName = loc.name
+                                        dCoordinates = GLocation(loc.name, loc.latitude, loc.longitude)
+                                    },
+                                    driverLatLng = driverCoord,
+                                    showRouteSummary = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(340.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            } else {
+                                WayGoMapView(
+                                    drivers = drivers,
+                                    activeTrip = activeTrip,
+                                    simulatedDriverLat = simLat,
+                                    simulatedDriverLng = simLng,
+                                    passengerLat = pCoordinates?.lat ?: 13.4471,
+                                    passengerLng = pCoordinates?.lng ?: -16.6791,
+                                    pickupLocationName = pickupName,
+                                    pickupLat = pCoordinates?.lat,
+                                    pickupLng = pCoordinates?.lng,
+                                    dropoffLocationName = dropoffName,
+                                    dropoffLat = dCoordinates?.lat,
+                                    dropoffLng = dCoordinates?.lng,
+                                    mapPickingMode = mapPickingMode,
+                                    onSetPickupLocation = { name, lat, lng ->
+                                        awaitingCurrentLocation = false
+                                        pickupName = name
+                                        pCoordinates = GLocation(name, lat, lng)
+                                        mapPickingMode = null
+                                    },
+                                    onSetDropoffLocation = { name, lat, lng ->
+                                        dropoffName = name
+                                        dCoordinates = GLocation(name, lat, lng)
+                                        mapPickingMode = null
+                                    },
+                                    onCancelMapPicking = { mapPickingMode = null },
+                                    progress = progress,
+                                    onSelectDriver = null
+                                )
+                            }
+
+                            SosEmergencyButton(
+                                pLat = pCoordinates?.lat ?: 13.4471,
+                                pLng = pCoordinates?.lng ?: -16.6791,
+                                activeTripId = activeTrip?.id,
+                                modifier = Modifier
+                                    .zIndex(12f)
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 12.dp, bottom = 12.dp)
+                            )
+                        }
                     }
                 }
             }
+
         }
 
         if (activeTrip == null) {
-            // RIDE REQUEST CREATION PANEL
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    elevation = CardDefaults.cardElevation(2.dp)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            "Where are you heading today?",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BrandBlueDark
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // SAVED PLACES SECTION
-                        val savedPlaces by viewModel.allSavedPlaces.collectAsState()
-
-                        Text(
-                            text = "Saved Places",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = BrandBlueDark.copy(alpha = 0.8f)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("saved_places_row")
-                        ) {
-                            items(savedPlaces) { place ->
-                                val icon = when (place.iconType) {
-                                    "HOME" -> Icons.Default.Home
-                                    "WORK" -> Icons.Default.Work
-                                    "STAR" -> Icons.Default.Star
-                                    else -> Icons.Default.Place
-                                }
-                                
-                                Card(
-                                    onClick = { selectedSavedPlaceForOptions = place },
-                                    modifier = Modifier.testTag("saved_place_item_${place.label.lowercase()}"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = BrandBluePrimary.copy(alpha = 0.05f)),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, BrandBluePrimary.copy(alpha = 0.15f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = place.label,
-                                            tint = BrandBluePrimary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Column {
-                                            Text(
-                                                text = place.label,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = BrandBlueDark
-                                            )
-                                            Text(
-                                                text = place.name.split(",")[0],
-                                                fontSize = 10.sp,
-                                                color = NeutralGray,
-                                                maxLines = 1,
-                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            // Add Saved Place Button
-                            item {
-                                Card(
-                                    onClick = { showAddSavedPlaceDialog = true },
-                                    modifier = Modifier.testTag("add_saved_place_button"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = "Add Place",
-                                            tint = BrandBluePrimary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Add Place",
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.sp,
-                                            color = BrandBluePrimary
-                                        )
-                                    }
-                                }
-                            }
+            item(key = "ride_booking") {
+                val savedPlaces by viewModel.allSavedPlaces.collectAsState()
+                val places = savedPlaces.map { GLocation(it.name, it.lat, it.lng) } + GAMBIA_LOCATIONS +
+                    com.example.data.LocationTrackingService.BANJUL_KANIFING_PICKUP_POINTS.map { GLocation(it.name, it.latitude, it.longitude) }
+                RideBookingCard(
+                    pickup = pickupName,
+                    destination = dropoffName,
+                    locations = places,
+                    selectedVehicle = selectVehicleType,
+                    routeReady =
+                        pCoordinates != null &&
+                            dCoordinates != null &&
+                            pickupName.isNotBlank() &&
+                            dropoffName.isNotBlank() &&
+                            (pCoordinates!!.lat != dCoordinates!!.lat ||
+                                pCoordinates!!.lng != dCoordinates!!.lng),
+                    loading = isLoadingQuote,
+                    error = bookingError,
+                    onPickup = {
+                        awaitingCurrentLocation = false
+                        pickupName = it.name
+                        pCoordinates = it
+                        bookingError = null
+                    },
+                    onDestination = {
+                        dropoffName = it.name
+                        dCoordinates = it
+                        bookingError = null
+                    },
+                    onSwap = {
+                        awaitingCurrentLocation = false
+                        val name = pickupName
+                        val point = pCoordinates
+                        pickupName = dropoffName
+                        pCoordinates = dCoordinates
+                        dropoffName = name
+                        dCoordinates = point
+                        bookingError = null
+                    },
+                    onVehicle = {
+                        selectVehicleType = it
+                        bookingError = null
+                    },
+                    onCurrentLocation = {
+                        val location = locationHelper.state.value
+                        if (location.isPermissionGranted && !location.isFallbackLocation) {
+                            pickupName = "Current location"
+                            pCoordinates = GLocation(pickupName, location.latitude, location.longitude)
+                            bookingError = null
+                        } else {
+                            awaitingCurrentLocation = true
+                            locationHelper.requestPermissionAndLocation()
+                            bookingError = "Allow location access or choose a pickup on the map."
                         }
-
-                        // Saved Place Options Dialog
-                        if (selectedSavedPlaceForOptions != null) {
-                            val place = selectedSavedPlaceForOptions!!
-                            AlertDialog(
-                                onDismissRequest = { selectedSavedPlaceForOptions = null },
-                                title = {
-                                    Text(
-                                        text = place.label,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        color = BrandBlueDark
-                                    )
-                                },
-                                text = {
-                                    Column {
-                                        Text(
-                                            text = "Location: ${place.name}",
-                                            fontSize = 13.sp,
-                                            color = BrandBlueDark.copy(alpha = 0.8f)
-                                        )
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        Text(
-                                            text = "Use this saved place to speed up booking or manage your saved list.",
-                                            fontSize = 12.sp,
-                                            color = NeutralGray
-                                        )
-                                    }
-                                },
-                                confirmButton = {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                pickupName = place.name
-                                                pCoordinates = GLocation(place.name, place.lat, place.lng)
-                                                selectedSavedPlaceForOptions = null
-                                            },
-                                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("set_saved_pickup_button"),
-                                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text("Set as Pickup", color = Color.White)
-                                        }
-                                        
-                                        Button(
-                                            onClick = {
-                                                dropoffName = place.name
-                                                dCoordinates = GLocation(place.name, place.lat, place.lng)
-                                                selectedSavedPlaceForOptions = null
-                                            },
-                                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("set_saved_dropoff_button"),
-                                            colors = ButtonDefaults.buttonColors(containerColor = BrandBluePrimary),
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text("Set as Destination", color = Color.White)
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = {
-                                                viewModel.removeSavedPlace(place.id)
-                                                selectedSavedPlaceForOptions = null
-                                            },
-                                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("delete_saved_place_button"),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, ErrorRed.copy(alpha = 0.3f)),
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text("Delete Saved Place")
-                                        }
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(
-                                        onClick = { selectedSavedPlaceForOptions = null },
-                                        modifier = Modifier.fillMaxWidth().testTag("saved_place_options_dismiss")
-                                    ) {
-                                        Text("Cancel", color = NeutralGray)
-                                    }
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                containerColor = Color.White
-                            )
+                    },
+                    onOpenMap = {
+                        showRouteMap = true
+                        coroutineScope.launch {
+                            androidx.compose.runtime.withFrameNanos {}
+                            homeListState.animateScrollToItem(0)
                         }
-
-                        // Add Saved Place Dialog
-                        if (showAddSavedPlaceDialog) {
-                            var customLabel by remember { mutableStateOf("") }
-                            var selectedLocationIndex by remember { mutableStateOf(0) }
-                            var selectedIconType by remember { mutableStateOf("HOME") } // "HOME", "WORK", "STAR", "PLACE"
-                            var isDropdownExpanded by remember { mutableStateOf(false) }
-
-                            AlertDialog(
-                                onDismissRequest = { showAddSavedPlaceDialog = false },
-                                title = {
-                                    Text(
-                                        text = "Pin a New Saved Place",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        color = BrandBlueDark
-                                    )
-                                },
-                                text = {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        // Label Input
-                                        OutlinedTextField(
-                                            value = customLabel,
-                                            onValueChange = { customLabel = it },
-                                            label = { Text("Label (e.g. Home, Work, Gym)") },
-                                            modifier = Modifier.fillMaxWidth().testTag("add_saved_place_label_input"),
-                                            singleLine = true,
-                                            textStyle = androidx.compose.ui.text.TextStyle(color = BrandBlueDark),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedTextColor = BrandBlueDark,
-                                                unfocusedTextColor = BrandBlueDark,
-                                                focusedBorderColor = BrandBluePrimary,
-                                                unfocusedBorderColor = NeutralGray.copy(alpha = 0.3f),
-                                                focusedContainerColor = PureWhite,
-                                                unfocusedContainerColor = PureWhite
-                                            )
-                                        )
-
-                                        // Location Selector Dropdown
-                                        Box(modifier = Modifier.fillMaxWidth()) {
-                                            OutlinedTextField(
-                                                value = GAMBIA_LOCATIONS[selectedLocationIndex].name,
-                                                onValueChange = {},
-                                                readOnly = true,
-                                                label = { Text("Select Location") },
-                                                trailingIcon = {
-                                                    IconButton(onClick = { isDropdownExpanded = true }) {
-                                                        Icon(Icons.Default.ArrowDropDown, contentDescription = "Expand Locations")
-                                                    }
-                                                },
-                                                modifier = Modifier.fillMaxWidth().clickable { isDropdownExpanded = true }.testTag("add_saved_place_location_select"),
-                                                textStyle = androidx.compose.ui.text.TextStyle(color = BrandBlueDark),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedTextColor = BrandBlueDark,
-                                                    unfocusedTextColor = BrandBlueDark,
-                                                    focusedBorderColor = BrandBluePrimary,
-                                                    unfocusedBorderColor = NeutralGray.copy(alpha = 0.3f),
-                                                    focusedContainerColor = PureWhite,
-                                                    unfocusedContainerColor = PureWhite
-                                                )
-                                            )
-                                            
-                                            DropdownMenu(
-                                                expanded = isDropdownExpanded,
-                                                onDismissRequest = { isDropdownExpanded = false },
-                                                modifier = Modifier.fillMaxWidth(0.8f)
-                                            ) {
-                                                GAMBIA_LOCATIONS.forEachIndexed { index, loc ->
-                                                    DropdownMenuItem(
-                                                        text = { Text(loc.name) },
-                                                        onClick = {
-                                                            selectedLocationIndex = index
-                                                            isDropdownExpanded = false
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        // Icon Selector row
-                                        Text(
-                                            text = "Select Icon",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = BrandBlueDark.copy(alpha = 0.8f)
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            val iconsList = listOf(
-                                                Triple("HOME", Icons.Default.Home, "Home"),
-                                                Triple("WORK", Icons.Default.Work, "Work"),
-                                                Triple("STAR", Icons.Default.Star, "Favorite"),
-                                                Triple("PLACE", Icons.Default.Place, "Other")
-                                            )
-                                            iconsList.forEach { (type, icon, desc) ->
-                                                val isSelected = selectedIconType == type
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(44.dp)
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(
-                                                            if (isSelected) BrandBluePrimary else BrandBluePrimary.copy(alpha = 0.1f)
-                                                        )
-                                                        .clickable { selectedIconType = type }
-                                                        .testTag("icon_select_${type.lowercase()}"),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = icon,
-                                                        contentDescription = desc,
-                                                        tint = if (isSelected) Color.White else BrandBluePrimary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                confirmButton = {
-                                    Button(
-                                        onClick = {
-                                            if (customLabel.isNotBlank()) {
-                                                val loc = GAMBIA_LOCATIONS[selectedLocationIndex]
-                                                viewModel.addSavedPlace(
-                                                    name = loc.name,
-                                                    label = customLabel,
-                                                    lat = loc.lat,
-                                                    lng = loc.lng,
-                                                    iconType = selectedIconType
-                                                )
-                                                showAddSavedPlaceDialog = false
-                                            }
-                                        },
-                                        enabled = customLabel.isNotBlank(),
-                                        colors = ButtonDefaults.buttonColors(containerColor = BrandBluePrimary),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.fillMaxWidth().testTag("add_saved_place_confirm_button")
-                                    ) {
-                                        Text("Save Place", color = Color.White)
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(
-                                        onClick = { showAddSavedPlaceDialog = false },
-                                        modifier = Modifier.fillMaxWidth().testTag("add_saved_place_cancel_button")
-                                    ) {
-                                        Text("Cancel", color = NeutralGray)
-                                    }
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                containerColor = Color.White
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Map Location Picking Shortcut Bar
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                onClick = { mapPickingMode = if (mapPickingMode == "PICKUP") null else "PICKUP" },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (mapPickingMode == "PICKUP") SuccessGreen else SuccessGreen.copy(alpha = 0.1f),
-                                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.4f)),
-                                modifier = Modifier.weight(1f).testTag("pick_pickup_on_map_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PinDrop,
-                                        contentDescription = null,
-                                        tint = if (mapPickingMode == "PICKUP") Color.White else SuccessGreen,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (mapPickingMode == "PICKUP") "Tap Map Above" else "Pick Pickup on Map",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (mapPickingMode == "PICKUP") Color.White else SuccessGreen
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                onClick = { mapPickingMode = if (mapPickingMode == "DROPOFF") null else "DROPOFF" },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (mapPickingMode == "DROPOFF") BrandBluePrimary else BrandBluePrimary.copy(alpha = 0.1f),
-                                border = BorderStroke(1.dp, BrandBluePrimary.copy(alpha = 0.4f)),
-                                modifier = Modifier.weight(1f).testTag("pick_dropoff_on_map_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Place,
-                                        contentDescription = null,
-                                        tint = if (mapPickingMode == "DROPOFF") Color.White else BrandBluePrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (mapPickingMode == "DROPOFF") "Tap Map Above" else "Pick Destination on Map",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (mapPickingMode == "DROPOFF") Color.White else BrandBluePrimary
-                                    )
-                                }
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    val tempName = pickupName
-                                    val tempCoords = pCoordinates
-                                    pickupName = dropoffName
-                                    pCoordinates = dCoordinates
-                                    dropoffName = tempName
-                                    dCoordinates = tempCoords
-                                },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .background(BrandBlueDark.copy(alpha = 0.06f), CircleShape)
-                                    .testTag("swap_locations_btn")
-                            ) {
-                                Icon(Icons.Default.SwapVert, contentDescription = "Swap Locations", tint = BrandBlueDark, modifier = Modifier.size(18.dp))
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Banjul & Kanifing High-Accuracy Pick-up Point Assistant
-                        val nearestHub = liveTrackingState.closestPickupPoint
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pickup_point_assistant_card"),
-                            shape = RoundedCornerShape(12.dp),
-                            color = BrandBluePrimary.copy(alpha = 0.05f),
-                            border = BorderStroke(1.dp, BrandBluePrimary.copy(alpha = 0.18f))
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .background(if (liveTrackingState.isTrackingActive) SuccessGreen else NeutralGray, CircleShape)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (liveTrackingState.isTrackingActive) "GPS Tracked: ${liveTrackingState.detectedRegion}" else "Banjul & Kanifing Smart Hubs",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = BrandBlueDark
-                                        )
-                                    }
-
-                                    if (!locationHelper.state.value.isPermissionGranted) {
-                                        TextButton(
-                                            onClick = { locationHelper.requestPermissionAndLocation() },
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text("Enable GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BrandBluePrimary)
-                                        }
-                                    } else {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = SuccessGreen.copy(alpha = 0.15f)
-                                        ) {
-                                            Text(
-                                                text = "High Accuracy",
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = SuccessGreen,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (nearestHub != null) {
-                                    val distStr = com.example.data.LocationTrackingService.formatDistance(liveTrackingState.distanceToClosestPickupMeters)
-                                    val walkMin = com.example.data.LocationTrackingService.estimateWalkingMinutes(liveTrackingState.distanceToClosestPickupMeters)
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = Icons.Default.GpsFixed,
-                                                    contentDescription = null,
-                                                    tint = SuccessGreen,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "Nearest Hub: ${nearestHub.name}",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = BrandBlueDark
-                                                )
-                                            }
-                                            Text(
-                                                text = "$distStr away • ~$walkMin min walk • ${nearestHub.pickupGuidance}",
-                                                fontSize = 10.sp,
-                                                color = NeutralGray,
-                                                lineHeight = 13.sp,
-                                                modifier = Modifier.padding(top = 2.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Button(
-                                            onClick = {
-                                                pickupName = nearestHub.name
-                                                pCoordinates = GLocation(nearestHub.name, nearestHub.latitude, nearestHub.longitude)
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = BrandBluePrimary),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.testTag("apply_nearest_pickup_btn")
-                                        ) {
-                                            Text("Set As Pickup", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                        }
-                                    }
-                                }
-
-                                // Quick Region Filter Buttons
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    listOf("ALL" to "All Points", "BANJUL" to "Banjul City", "KANIFING" to "Kanifing / KM").forEach { (code, label) ->
-                                        val isSel = selectedRegionFilter == code
-                                        Surface(
-                                            onClick = { selectedRegionFilter = code },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (isSel) BrandBluePrimary else PureWhite,
-                                            border = BorderStroke(1.dp, if (isSel) BrandBluePrimary else NeutralGray.copy(alpha = 0.2f)),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 10.sp,
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSel) Color.White else BrandBlueDark,
-                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                                modifier = Modifier.padding(vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Pickup Input
-                        OutlinedTextField(
-                            value = pickupName,
-                            onValueChange = { input ->
-                                pickupName = input
-                                pCoordinates = resolveLocationForInput(input)
-                            },
-                            label = { Text("Pickup Location") },
-                            placeholder = { Text("Type pickup location or landmark...") },
-                            leadingIcon = { Icon(Icons.Default.MyLocation, contentDescription = "Loc", tint = SuccessGreen) },
-                            trailingIcon = {
-                                if (pickupName.isNotEmpty()) {
-                                    IconButton(onClick = {
-                                        pickupName = ""
-                                        pCoordinates = null
-                                    }) {
-                                        Icon(Icons.Default.Clear, contentDescription = "Clear pickup", tint = NeutralGray)
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pickup_input"),
-                            singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(color = BrandBlueDark, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = BrandBlueDark,
-                                unfocusedTextColor = BrandBlueDark,
-                                focusedBorderColor = BrandBluePrimary,
-                                unfocusedBorderColor = NeutralGray.copy(alpha = 0.3f),
-                                focusedContainerColor = PureWhite,
-                                unfocusedContainerColor = PureWhite,
-                                focusedPlaceholderColor = NeutralGray.copy(alpha = 0.5f),
-                                unfocusedPlaceholderColor = NeutralGray.copy(alpha = 0.5f),
-                                focusedLabelColor = BrandBluePrimary,
-                                unfocusedLabelColor = NeutralGray
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Dropoff Input
-                        OutlinedTextField(
-                            value = dropoffName,
-                            onValueChange = { input ->
-                                dropoffName = input
-                                dCoordinates = resolveLocationForInput(input)
-                            },
-                            label = { Text("Destination (Drop-off)") },
-                            placeholder = { Text("Type destination address or landmark...") },
-                            leadingIcon = { Icon(Icons.Default.Place, contentDescription = "Drop", tint = ErrorRed) },
-                            trailingIcon = {
-                                if (dropoffName.isNotEmpty()) {
-                                    IconButton(onClick = {
-                                        dropoffName = ""
-                                        dCoordinates = null
-                                    }) {
-                                        Icon(Icons.Default.Clear, contentDescription = "Clear destination", tint = NeutralGray)
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("dropoff_input"),
-                            singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(color = BrandBlueDark, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = BrandBlueDark,
-                                unfocusedTextColor = BrandBlueDark,
-                                focusedBorderColor = BrandBluePrimary,
-                                unfocusedBorderColor = NeutralGray.copy(alpha = 0.3f),
-                                focusedContainerColor = PureWhite,
-                                unfocusedContainerColor = PureWhite,
-                                focusedPlaceholderColor = NeutralGray.copy(alpha = 0.5f),
-                                unfocusedPlaceholderColor = NeutralGray.copy(alpha = 0.5f),
-                                focusedLabelColor = BrandBluePrimary,
-                                unfocusedLabelColor = NeutralGray
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Quick Location Suggestion Chips (Filtered by Selected Region)
-                        val suggestedPickups = remember(selectedRegionFilter) {
-                            when (selectedRegionFilter) {
-                                "BANJUL" -> com.example.data.LocationTrackingService.BANJUL_KANIFING_PICKUP_POINTS.filter { it.zone == "Banjul City" }
-                                "KANIFING" -> com.example.data.LocationTrackingService.BANJUL_KANIFING_PICKUP_POINTS.filter { it.zone != "Banjul City" }
-                                else -> com.example.data.LocationTrackingService.BANJUL_KANIFING_PICKUP_POINTS
-                            }
-                        }
-
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Verified Pick-up Hubs (${suggestedPickups.size}):",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BrandBlueDark.copy(alpha = 0.7f)
-                                )
-                                Text(
-                                    text = "Tap to select",
-                                    fontSize = 10.sp,
-                                    color = NeutralGray
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(suggestedPickups) { point ->
-                                    val shortName = point.name.split(",")[0]
-                                    SuggestionChip(
-                                        onClick = {
-                                            if (pickupName.isBlank()) {
-                                                pickupName = point.name
-                                                pCoordinates = GLocation(point.name, point.latitude, point.longitude)
-                                            } else {
-                                                dropoffName = point.name
-                                                dCoordinates = GLocation(point.name, point.latitude, point.longitude)
-                                            }
-                                        },
-                                        label = {
-                                            Column {
-                                                Text(
-                                                    text = shortName,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                                Text(
-                                                    text = point.category.label,
-                                                    fontSize = 8.sp,
-                                                    color = BrandBluePrimary
-                                                )
-                                            }
-                                        },
-                                        colors = SuggestionChipDefaults.suggestionChipColors(
-                                            containerColor = PureWhite,
-                                            labelColor = BrandBlueDark
-                                        ),
-                                        border = SuggestionChipDefaults.suggestionChipBorder(
-                                            enabled = true,
-                                            borderColor = BrandBluePrimary.copy(alpha = 0.25f)
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Vehicle Selector Header
-                        Text("Select Vehicle Type", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandBlueDark)
-
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Card(
-                                onClick = { selectVehicleType = "CAR" },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("vehicle_car_select"),
-                                shape = RoundedCornerShape(24.dp),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    width = 2.dp,
-                                    color = if (selectVehicleType == "CAR") BrandBluePrimary else Color(0xFFE2E8F0)
-                                ),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (selectVehicleType == "CAR") BrandBluePrimary.copy(alpha = 0.08f) else PureWhite
-                                )
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DirectionsCar,
-                                        contentDescription = "Car",
-                                        tint = BrandBluePrimary,
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text("WayGo Sedan (Car)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandBlueDark)
-                                    Text("Est. ${carFareEstimate} GMD", fontSize = 11.sp, color = BrandBlueDark.copy(alpha = 0.8f), fontWeight = FontWeight.SemiBold)
-                                    Text("Comfortable", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = BrandBluePrimary)
-                                }
-                            }
-
-                            Card(
-                                onClick = { selectVehicleType = "TRICYCLE" },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("vehicle_tuk_select"),
-                                shape = RoundedCornerShape(24.dp),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    width = 2.dp,
-                                    color = if (selectVehicleType == "TRICYCLE") BrandBluePrimary else Color(0xFFE2E8F0)
-                                ),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (selectVehicleType == "TRICYCLE") BrandBluePrimary.copy(alpha = 0.08f) else PureWhite
-                                )
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.TwoWheeler,
-                                        contentDescription = "Tuk",
-                                        tint = AccentAmber,
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Keke / Tricycle", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandBlueDark)
-                                    Text("Est. ${tricycleFareEstimate} GMD", fontSize = 11.sp, color = BrandBlueDark.copy(alpha = 0.8f), fontWeight = FontWeight.SemiBold)
-                                    Text("Affordable", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Payment Methods Card
-                        Text("Payment Method (Hybrid Option)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandBlueDark)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("CASH", "STRIPE").forEach { method ->
-                                Card(
-                                    onClick = { selectPaymentMethod = method },
-                                    modifier = Modifier.weight(1f),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (selectPaymentMethod == method) BrandBluePrimary else BrandBlueLight
-                                    )
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(6.dp).fillMaxWidth(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = method,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (selectPaymentMethod == method) Color.White else BrandBlueDark
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Ride Customization Preferences Filters
-                        var prefQuiet by remember { mutableStateOf(false) }
-                        var prefAc by remember { mutableStateOf(false) }
-                        var prefLuggage by remember { mutableStateOf(false) }
-                        var prefPet by remember { mutableStateOf(false) }
-
-                        val selectedPreferences = remember(prefQuiet, prefAc, prefLuggage, prefPet) {
-                            listOfNotNull(
-                                if (prefQuiet) "🤫 Quiet Ride" else null,
-                                if (prefAc) "❄️ AC On" else null,
-                                if (prefLuggage) "🧳 Luggage Help" else null,
-                                if (prefPet) "🐾 Pet Friendly" else null
-                            ).joinToString(" • ")
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text("Ride Customization Preferences", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BrandBlueDark)
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = prefQuiet,
-                                onClick = { prefQuiet = !prefQuiet },
-                                label = { Text("Quiet 🤫", fontSize = 10.5.sp) },
-                                modifier = Modifier.height(30.dp)
-                            )
-                            FilterChip(
-                                selected = prefAc,
-                                onClick = { prefAc = !prefAc },
-                                label = { Text("AC ❄️", fontSize = 10.5.sp) },
-                                modifier = Modifier.height(30.dp)
-                            )
-                            FilterChip(
-                                selected = prefLuggage,
-                                onClick = { prefLuggage = !prefLuggage },
-                                label = { Text("Luggage 🧳", fontSize = 10.5.sp) },
-                                modifier = Modifier.height(30.dp)
-                            )
-                            FilterChip(
-                                selected = prefPet,
-                                onClick = { prefPet = !prefPet },
-                                label = { Text("Pets 🐾", fontSize = 10.5.sp) },
-                                modifier = Modifier.height(30.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // 🏷️ ESTIMATED FARE & ROUTE DISTANCE BREAKDOWN CARD (Displayed before confirming ride)
-                        var showFareBreakdownDetails by remember { mutableStateOf(false) }
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("estimated_fare_display_card"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = BrandBluePrimary.copy(alpha = 0.05f)
-                            ),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, BrandBluePrimary.copy(alpha = 0.35f))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = BrandBluePrimary,
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Default.ReceiptLong,
-                                                    contentDescription = "Fare Estimate",
-                                                    tint = PureWhite,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                text = "Estimated Fare",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp,
-                                                color = BrandBlueDark
-                                            )
-                                            Text(
-                                                text = "Calculated by route distance",
-                                                fontSize = 10.sp,
-                                                color = NeutralGray
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = SuccessGreen.copy(alpha = 0.12f),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.4f))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Verified,
-                                                contentDescription = null,
-                                                tint = SuccessGreen,
-                                                modifier = Modifier.size(11.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(3.dp))
-                                            Text(
-                                                text = "Price Locked",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = SuccessGreen
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                // Main Price & Key Metrics Row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Bottom
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "${currentFareEstimateResult.finalFareGmd} GMD",
-                                            fontSize = 24.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = BrandBluePrimary,
-                                            modifier = Modifier.testTag("estimated_fare_value_text")
-                                        )
-                                        Text(
-                                            text = currentFareEstimateResult.vehicleDisplayName,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = BrandBlueDark.copy(alpha = 0.8f)
-                                        )
-                                    }
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = PureWhite,
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                                                    .testTag("estimated_distance_value_text"),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Navigation,
-                                                    contentDescription = null,
-                                                    tint = BrandBluePrimary,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "${currentFareEstimateResult.distanceKm} km",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = BrandBlueDark
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = PureWhite,
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Schedule,
-                                                    contentDescription = null,
-                                                    tint = AccentAmber,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "~${currentFareEstimateResult.estimatedDurationMin} min",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = BrandBlueDark
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Collapsible Detailed Itemized Breakdown
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showFareBreakdownDetails = !showFareBreakdownDetails }
-                                        .padding(vertical = 4.dp)
-                                        .testTag("fare_breakdown_toggle_btn"),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (showFareBreakdownDetails) "Hide Price Calculation ▲" else "View Calculation Breakdown ▼",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = BrandBluePrimary
-                                    )
-                                    Text(
-                                        text = "Rate: ${currentFareEstimateResult.perKmRate.toInt()} GMD/km",
-                                        fontSize = 10.sp,
-                                        color = NeutralGray
-                                    )
-                                }
-
-                                if (showFareBreakdownDetails) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = PureWhite,
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text("Base Starting Fare", fontSize = 11.sp, color = NeutralGray)
-                                                Text("${currentFareEstimateResult.baseFare.toInt()} GMD", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlueDark)
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text("Distance (${currentFareEstimateResult.distanceKm} km × ${currentFareEstimateResult.perKmRate.toInt()} GMD)", fontSize = 11.sp, color = NeutralGray)
-                                                Text("${currentFareEstimateResult.distanceCharge.toInt()} GMD", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlueDark)
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text("Estimated Time (${currentFareEstimateResult.estimatedDurationMin} min)", fontSize = 11.sp, color = NeutralGray)
-                                                Text("${currentFareEstimateResult.timeCharge.toInt()} GMD", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BrandBlueDark)
-                                            }
-                                            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp), thickness = 0.5.dp, color = Color(0xFFE2E8F0))
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text("Final Estimated Total", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BrandBlueDark)
-                                                Text("${currentFareEstimateResult.finalFareGmd} GMD", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = BrandBluePrimary)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Firestore Sync Status Notification
-                        if (!firestoreRideRequestStatus.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = SuccessGreen.copy(alpha = 0.12f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.4f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("firestore_save_status_card")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = firestoreRideRequestStatus!!,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = SuccessGreen
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        // Submit Button
-                        Button(
-                            onClick = {
-                                coroutineScope.launch {
-                                    try {
-                                        val request=com.example.data.ActiveRideRequest(requestId=java.util.UUID.randomUUID().toString(),
-                                            pickupName=pickupName,pickupLat=pCoordinates?.lat ?: 13.4471,pickupLng=pCoordinates?.lng ?: -16.6791,
-                                            dropoffName=dropoffName,dropoffLat=dCoordinates?.lat ?: 13.4533,dropoffLng=dCoordinates?.lng ?: -16.5746,
-                                            vehicleType=selectVehicleType,paymentMethod=selectPaymentMethod,preferences=selectedPreferences)
-                                        val quote=com.example.data.SecureBackend.quote(request)
-                                        confirmedQuote=request.copy(fareGmd=(quote["fareGmd"] as Number).toInt())
-                                    } catch(e:Exception) {
-                                        android.widget.Toast.makeText(context,"Unable to obtain a confirmed fare. Check your connection and try again.",android.widget.Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("request_ride_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandBluePrimary)
-                        ) {
-                            Icon(Icons.Default.DirectionsCar, contentDescription = "r")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Request WayGo Ride • $dynamicCalculatedFare GMD", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        OutlinedButton(
-                            onClick = { showScheduleDialog = true },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("schedule_ride_button"),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandBluePrimary),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, BrandBluePrimary)
-                        ) {
-                            Icon(Icons.Default.Event, contentDescription = "Schedule Later")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Schedule Ride for Later", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        }
-
-                        if (showScheduleDialog) {
-                            AlertDialog(
-                                onDismissRequest = { showScheduleDialog = false },
-                                title = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.EventNote, contentDescription = "Schedule", tint = BrandBluePrimary)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Schedule WayGo Ride", color = BrandBlueDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                    }
-                                },
-                                text = {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            "Set a future date & time for pickup. Available drivers in Gambia will be notified in advance.",
-                                            fontSize = 12.sp,
-                                            color = NeutralGray
-                                        )
-                                        Divider()
-
-                                        Text("Select Date:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = BrandBlueDark)
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            listOf("Today", "Tomorrow", "In 2 days").forEach { item ->
-                                                val isSelected = selectedScheduleDate == item
-                                                Card(
-                                                    onClick = { selectedScheduleDate = item },
-                                                    modifier = Modifier.weight(1f),
-                                                    colors = CardDefaults.cardColors(
-                                                        containerColor = if (isSelected) BrandBluePrimary else BrandBlueLight
-                                                    )
-                                                ) {
-                                                    Box(modifier = Modifier.padding(8.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                                        Text(
-                                                            item,
-                                                            fontSize = 11.sp,
-                                                            color = if (isSelected) Color.White else BrandBlueDark,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        Text("Select Time:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = BrandBlueDark)
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text("Hour", fontSize = 10.sp, color = NeutralGray)
-                                                var showHourMenu by remember { mutableStateOf(false) }
-                                                OutlinedButton(
-                                                    onClick = { showHourMenu = true },
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                                                ) {
-                                                    Text(selectedScheduleHour, fontSize = 12.sp)
-                                                    Icon(Icons.Default.ArrowDropDown, "", modifier = Modifier.size(16.dp))
-                                                }
-                                                DropdownMenu(expanded = showHourMenu, onDismissRequest = { showHourMenu = false }) {
-                                                    listOf("01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12").forEach { h ->
-                                                        DropdownMenuItem(text = { Text(h) }, onClick = { selectedScheduleHour = h; showHourMenu = false })
-                                                    }
-                                                }
-                                            }
-
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text("Minute", fontSize = 10.sp, color = NeutralGray)
-                                                var showMinMenu by remember { mutableStateOf(false) }
-                                                OutlinedButton(
-                                                    onClick = { showMinMenu = true },
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                                                ) {
-                                                    Text(selectedScheduleMinute, fontSize = 12.sp)
-                                                    Icon(Icons.Default.ArrowDropDown, "", modifier = Modifier.size(16.dp))
-                                                }
-                                                DropdownMenu(expanded = showMinMenu, onDismissRequest = { showMinMenu = false }) {
-                                                    listOf("00", "15", "30", "45").forEach { m ->
-                                                        DropdownMenuItem(text = { Text(m) }, onClick = { selectedScheduleMinute = m; showMinMenu = false })
-                                                    }
-                                                }
-                                            }
-
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text("AM/PM", fontSize = 10.sp, color = NeutralGray)
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(BrandBlueLight)
-                                                        .clickable {
-                                                            selectedScheduleAmPm = if (selectedScheduleAmPm == "AM") "PM" else "AM"
-                                                        }
-                                                        .padding(8.dp)
-                                                        .fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.Center
-                                                ) {
-                                                    Text(selectedScheduleAmPm, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = BrandBluePrimary)
-                                                }
-                                            }
-                                        }
-
-                                        Divider()
-
-                                        Row(
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("Est. Fare Total:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                            Text("$dynamicCalculatedFare GMD", color = BrandBluePrimary, fontSize = 13.sp, fontWeight = FontWeight.Black)
-                                        }
-                                    }
-                                },
-                                confirmButton = {
-                                    Button(
-                                        onClick = {
-                                            val scheduledTimeStr = "$selectedScheduleDate at $selectedScheduleHour:$selectedScheduleMinute $selectedScheduleAmPm"
-                                            val offsetHours = when (selectedScheduleDate) {
-                                                "Tomorrow" -> 24L
-                                                "In 2 days" -> 48L
-                                                else -> 2L
-                                            }
-                                            val epochVal = System.currentTimeMillis() + (offsetHours * 3600 * 1000)
-
-                                            viewModel.scheduleRide(
-                                                pickupName = pickupName,
-                                                dropoffName = dropoffName,
-                                                vehicleType = selectVehicleType,
-                                                paymentMethod = selectPaymentMethod,
-                                                fare = dynamicCalculatedFare,
-                                                pLat = pCoordinates?.lat ?: 13.4471,
-                                                pLng = pCoordinates?.lng ?: -16.6791,
-                                                dLat = dCoordinates?.lat ?: 13.4533,
-                                                dLng = dCoordinates?.lng ?: -16.5746,
-                                                scheduledTime = scheduledTimeStr,
-                                                scheduledEpochMs = epochVal
-                                            )
-                                            showScheduleDialog = false
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-                                    ) {
-                                        Text("Confirm Booking")
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { showScheduleDialog = false }) {
-                                        Text("Cancel", color = NeutralGray)
-                                    }
-                                }
-                            )
-                        }
-
-                        // Stripe Secure Payment Processing States
-                        if (isProcessingStripe) {
-                            if (isStripeInitiating) {
-                                AlertDialog(
-                                    onDismissRequest = { 
-                                        isProcessingStripe = false 
-                                        isStripeInitiating = false
-                                    },
-                                    title = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(24.dp),
-                                                color = Color(0xFF635BFF), // Stripe brand indigo
-                                                strokeWidth = 2.dp
-                                            )
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Text("Stripe Secure", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = BrandBlueDark)
-                                        }
-                                    },
-                                    text = {
-                                        Text(
-                                            text = stripeStatusMsg,
-                                            fontSize = 13.sp,
-                                            color = BrandBlueDark
-                                        )
-                                    },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-                                            isProcessingStripe = false
-                                            isStripeInitiating = false
-                                        }) {
-                                            Text("Cancel", color = NeutralGray)
-                                        }
-                                    }
-                                )
-                            } else if (stripeUrl != null) {
-                                StripeCheckoutDialog(
-                                    checkoutUrl = stripeUrl!!,
-                                    onPaymentSuccess = { txRef, transactionId ->
-                                        // Save standard details
-                                        viewModel.initiateBooking(
+                    },
+                    onReviewFare = { preferences ->
+                        val pickup = pCoordinates
+                        val destination = dCoordinates
+                        if (pickup != null && destination != null && !isLoadingQuote)
+                            coroutineScope.launch {
+                                isLoadingQuote = true
+                                bookingError = null
+                                try {
+                                    val request =
+                                        com.example.data.ActiveRideRequest(
+                                            requestId = java.util.UUID.randomUUID().toString(),
                                             pickupName = pickupName,
+                                            pickupLat = pickup.lat,
+                                            pickupLng = pickup.lng,
                                             dropoffName = dropoffName,
+                                            dropoffLat = destination.lat,
+                                            dropoffLng = destination.lng,
                                             vehicleType = selectVehicleType,
-                                            paymentMethod = "STRIPE (PAID)",
-                                            fare = dynamicCalculatedFare,
-                                            pLat = pCoordinates?.lat ?: 13.4471,
-                                            pLng = pCoordinates?.lng ?: -16.6791,
-                                            dLat = dCoordinates?.lat ?: 13.4533,
-                                            dLng = dCoordinates?.lng ?: -16.5746
+                                            paymentMethod = "CASH",
+                                            preferences = preferences,
                                         )
-                                        // Reset states
-                                        stripeUrl = null
-                                        isProcessingStripe = false
-                                    },
-                                    onCancel = {
-                                        stripeUrl = null
-                                        isProcessingStripe = false
-                                    }
-                                )
-                            } else {
-                                // Error layout or retry message
-                                AlertDialog(
-                                    onDismissRequest = { isProcessingStripe = false },
-                                    title = { Text("Payment Blocked", fontWeight = FontWeight.Bold, color = ErrorRed) },
-                                    text = { Text(stripeStatusMsg) },
-                                    confirmButton = {
-                                        TextButton(onClick = { isProcessingStripe = false }) {
-                                            Text("Go Back")
-                                        }
-                                    }
-                                )
+                                    val quote = com.example.data.SecureBackend.quote(request)
+                                    confirmedQuote =
+                                        request.copy(fareGmd = (quote["fareGmd"] as Number).toInt())
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    bookingError =
+                                        "We couldn’t check your fare. Check your connection and try again."
+                                } finally {
+                                    isLoadingQuote = false
+                                }
                             }
-                        }
-                    }
-                }
+                    },
+                )
             }
         } else {
             // STATE DRIVING & TRIP MONITOR PANEL
