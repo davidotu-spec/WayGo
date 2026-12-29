@@ -38,6 +38,7 @@ class SignInRetryUiTest {
                 }
             }
         }
+        compose.onNodeWithTag("email_google_password_guidance").assertExists()
         compose.onNodeWithTag("email_input_field").performScrollTo().performTextInput("test@example.test")
         compose.onNodeWithTag("password_input_field").performScrollTo().performTextInput(" test-password ")
         repeat(2) { compose.onNodeWithTag("email_submit_btn").performScrollTo().assertIsEnabled().performClick(); compose.waitForIdle() }

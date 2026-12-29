@@ -27,3 +27,13 @@ References: [Firebase Android setup](https://firebase.google.com/docs/android/se
 ## Verified in this workspace
 
 The correct `banjulway` Android SDK configuration was restored locally and a signed debug APK built successfully. Email/Password, Google and phone providers are enabled. The APK signing certificate SHA-1 and SHA-256 match the registered staging certificates. A live email sign-in test succeeded, an incorrect password was rejected, and the exact temporary test account was deleted. All 66 Android tests and five configuration tests passed. Interactive Google selection and full device sign-in still require a connected Android device or a Google Play-enabled emulator.
+
+## Email login for an account created with Google
+
+A Google-created Firebase user may have no password provider. Its Google/Gmail password is not automatically a WayGo email-login password. Continue with Google, or choose **Set or reset password**, open Firebase's secure email link, choose a WayGo password, and then use email login. Do not create a second account to recover an existing identity.
+
+The app uses the same public credential error for an incorrect password and an unregistered email. Network errors, throttling, disabled accounts and configuration errors receive separate safe guidance. Password-recovery acknowledgements do not reveal whether an address exists. Error logs contain only normalized error codes, not email addresses, passwords, tokens or raw server messages.
+
+A staging test with a disposable Google-provider fixture verified that a password-setup link enables email login on the same UID and cannot be reused. No customer account or password was changed, and the test did not send email. Firebase changed the fixture's provider list to password when recovery completed; this recovery flow does not promise that every previous sign-in provider remains linked. To support multiple providers together, use Firebase's authenticated [account-linking flow](https://firebase.google.com/docs/auth/android/account-linking).
+
+The latest merge had also restored password trimming, client-selected roles, typed verification-code bypasses and unresolved merge sections. The email-login changes restore server-confirmed sessions and Firebase email verification, preserve exact passwords, and resolve the build blockers. Phone authentication uses Firebase verification rather than local test-code fallbacks.
