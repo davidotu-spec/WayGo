@@ -429,18 +429,23 @@ object FirebaseAuthManager {
     }
 
     fun verifyPhoneNumber(activity: Activity, phoneNumber: String, onCodeSent: (String) -> Unit,
-        onVerified: () -> Unit, onError: (String) -> Unit) {
+        onInstantVerification: () -> Unit, onError: (String) -> Unit) {
+        verifyPhoneNumber(activity, phoneNumber, { verId, _ -> onCodeSent(verId) }, onInstantVerification, onError)
+    }
+
+    fun verifyPhoneNumber(activity: Activity, phoneNumber: String, onCodeSent: (String, String) -> Unit,
+        onInstantVerification: () -> Unit, onError: (String) -> Unit) {
         val auth = firebaseAuth
         if (auth == null || !phoneNumber.matches(Regex("\\+[1-9][0-9]{7,14}"))) {
             onError("Enter a valid international phone number with country code."); return
         }
         val callbacks = object : com.google.firebase.auth.PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
             override fun onVerificationCompleted(credential: com.google.firebase.auth.PhoneAuthCredential) {
-                auth.signInWithCredential(credential).addOnSuccessListener { onVerified() }
+                auth.signInWithCredential(credential).addOnSuccessListener { onInstantVerification() }
                     .addOnFailureListener { onError("Phone sign-in failed.") }
             }
             override fun onVerificationFailed(e: com.google.firebase.FirebaseException) { onError("Unable to verify this phone number. Please try again.") }
-            override fun onCodeSent(id: String, token: com.google.firebase.auth.PhoneAuthProvider.ForceResendingToken) { onCodeSent(id) }
+            override fun onCodeSent(id: String, token: com.google.firebase.auth.PhoneAuthProvider.ForceResendingToken) { onCodeSent(id, "") }
         }
         com.google.firebase.auth.PhoneAuthProvider.verifyPhoneNumber(com.google.firebase.auth.PhoneAuthOptions.newBuilder(auth)
             .setPhoneNumber(phoneNumber).setTimeout(60L, java.util.concurrent.TimeUnit.SECONDS).setActivity(activity).setCallbacks(callbacks).build())
