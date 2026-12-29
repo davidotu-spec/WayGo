@@ -130,7 +130,10 @@ object FirebaseAuthManager {
         }
         auth.signInWithEmailAndPassword(cleanEmail, cleanPass)
             .addOnSuccessListener { onSuccess() }
-            .addOnFailureListener { onError("Sign-in failed. Check your credentials and connection.") }
+            .addOnFailureListener { error ->
+                Log.w(TAG, "Email sign-in failed: ${EmailAuthErrors.code(error)}")
+                onError(EmailAuthErrors.signIn(error))
+            }
     }
 
     /**
@@ -255,26 +258,16 @@ object FirebaseAuthManager {
 
         try {
             auth.sendPasswordResetEmail(cleanEmail)
-                .addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
-                        Log.i(TAG, "Password reset email successfully dispatched to $cleanEmail")
-                        onSuccess()
-                    } else {
-                        val ex = task.exception
-                        val errMsg = ex?.localizedMessage ?: "Failed to send password reset email."
-                        Log.e(TAG, "Password reset email dispatch failure for $cleanEmail: $errMsg", ex)
-                        AuthLogger.logAuthFailure(
-                            actionType = AuthEventType.CONSOLE_DIAGNOSTIC,
-                            method = "sendPasswordResetEmail",
-                            exception = ex,
-                            identifier = cleanEmail
-                        )
-                        onError(errMsg)
-                    }
+                .addOnSuccessListener { onSuccess() }
+                .addOnFailureListener { error ->
+                    Log.w(TAG, "Password recovery failed: ${EmailAuthErrors.code(error)}")
+                    val message = EmailAuthErrors.passwordReset(error)
+                    if (message == null) onSuccess() else onError(message)
                 }
-        } catch (e: Exception) {
-            Log.e(TAG, "sendPasswordReset exception: ${e.message}", e)
-            onError(e.localizedMessage ?: "Unable to send password reset email.")
+        } catch (error: Exception) {
+            Log.w(TAG, "Password recovery failed: ${EmailAuthErrors.code(error)}")
+            val message = EmailAuthErrors.passwordReset(error)
+            if (message == null) onSuccess() else onError(message)
         }
     }
 

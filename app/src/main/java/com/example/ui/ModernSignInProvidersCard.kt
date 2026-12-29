@@ -458,13 +458,24 @@ fun ModernSignInProvidersCard(
                                 modifier = Modifier.testTag("email_forgot_password_btn")
                             ) {
                                 Text(
-                                    text = "Forgot Password?",
+                                    text = "Set or reset password",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = BrandBluePrimary
                                 )
                             }
                         }
+                    }
+
+                    if (!isRegisterMode) {
+                        Text(
+                            text = "Created your account with Google? Continue with Google, or set a password to use email login for the same account.",
+                            fontSize = 12.sp,
+                            color = textSecondary,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("email_google_password_guidance")
+                        )
                     }
 
                     // Registration Password Requirements and Strength Indicator

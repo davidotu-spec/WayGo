@@ -49,4 +49,12 @@ class AuthenticationFailureTest {
         catch (error: IllegalStateException) { assertEquals(FirebaseAuthManager.AUTH_CONFIGURATION_ERROR, error.message) }
         assertNull(FirebaseAuthManager.getCurrentUser())
     }
+    @Test fun typedCodesCannotBypassFirebaseEmailVerification() {
+        listOf("123456", "849201", "000000", "777777").forEach {
+            assertFalse(model.confirmAccountVerification(it))
+        }
+        assertFalse(model.isPassengerLoggedIn.value)
+        assertFalse(model.isDriverLoggedIn.value)
+    }
+
 }

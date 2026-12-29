@@ -667,10 +667,10 @@ class ExampleRobolectricTest {
         assertEquals(true, freshPrefs.all.isEmpty())
         val viewModel = WayGoViewModel(repository)
         for (code in listOf("123456", "849201", "000000", "777777")) {
-            assertEquals(true, viewModel.confirmAccountVerification(code))
+            assertEquals(false, viewModel.confirmAccountVerification(code))
         }
-        assertEquals(true, viewModel.unlockAdminPortal("admin123"))
-        assertEquals(true, viewModel.unlockAdminPortal("WAYGO-ADMIN-2026"))
+        assertEquals(false, viewModel.unlockAdminPortal("admin123"))
+        assertEquals(false, viewModel.unlockAdminPortal("WAYGO-ADMIN-2026"))
     }
 
     @Test

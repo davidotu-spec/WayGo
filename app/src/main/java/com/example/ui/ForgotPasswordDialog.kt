@@ -4,6 +4,8 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,7 +46,8 @@ import com.example.utils.AuthValidator
 fun ForgotPasswordDialog(
     initialEmail: String = "",
     isDark: Boolean = false,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    requestPasswordReset: (String, () -> Unit, (String) -> Unit) -> Unit = FirebaseAuthManager::sendPasswordReset
 ) {
     var emailInput by remember { mutableStateOf(initialEmail) }
     var isLoading by remember { mutableStateOf(false) }
@@ -79,13 +82,14 @@ fun ForgotPasswordDialog(
             shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .wrapContentHeight()
+                .heightIn(max = 640.dp)
                 .imePadding()
                 .testTag("forgot_password_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -128,7 +132,7 @@ fun ForgotPasswordDialog(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = "Reset Link Sent!",
+                        text = "Check your email",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = textPrimary,
@@ -138,7 +142,7 @@ fun ForgotPasswordDialog(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "We've sent a password reset link to $emailInput. Please check your inbox and spam folder to create a new password.",
+                        text = "If this email can be used for account recovery, you’ll receive a secure link to set or reset your password. Check your inbox and spam folder.",
                         fontSize = 13.5.sp,
                         color = textSecondary,
                         textAlign = TextAlign.Center,
@@ -187,7 +191,7 @@ fun ForgotPasswordDialog(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Text(
-                        text = "Reset Your Password",
+                        text = "Set or reset your password",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = textPrimary,
@@ -197,7 +201,7 @@ fun ForgotPasswordDialog(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "Enter the email associated with your account and we will send you a link to reset your password via Firebase.",
+                        text = "Enter your WayGo email to request a secure password link. You can also use this to set a password if you registered with Google.",
                         fontSize = 13.sp,
                         color = textSecondary,
                         textAlign = TextAlign.Center,
@@ -292,14 +296,14 @@ fun ForgotPasswordDialog(
                             isLoading = true
                             errorMessage = ""
 
-                            FirebaseAuthManager.sendPasswordReset(
-                                email = cleanEmail,
-                                onSuccess = {
+                            requestPasswordReset(
+                                cleanEmail,
+                                {
                                     isLoading = false
                                     isSuccess = true
-                                    Toast.makeText(context, "Password reset email sent!", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Password link requested. Check your email.", Toast.LENGTH_SHORT).show()
                                 },
-                                onError = { err ->
+                                { err ->
                                     isLoading = false
                                     errorMessage = err
                                     Toast.makeText(context, "⚠️ $err", Toast.LENGTH_LONG).show()
@@ -322,7 +326,7 @@ fun ForgotPasswordDialog(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Sending Reset Email...",
+                                text = "Requesting password link…",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PureWhite
@@ -336,7 +340,7 @@ fun ForgotPasswordDialog(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Send Password Reset Link",
+                                text = "Send password setup link",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PureWhite
