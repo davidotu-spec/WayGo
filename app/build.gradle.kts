@@ -79,8 +79,24 @@ secrets {
   defaultPropertiesFileName = ".env.example"
 }
 
-if (file("google-services.json").exists()) {
+// Unit tests can compile without production credentials. Installable artifacts must pass
+// validation, so a missing ignored SDK file can never silently produce a broken login APK.
+val firebaseConfigFile = file("google-services.json")
+if (firebaseConfigFile.exists()) {
   apply(plugin = "com.google.gms.google-services")
+}
+val verifyFirebaseAuthConfiguration by tasks.registering(Exec::class) {
+  group = "verification"
+  description = "Validate Firebase Android and Google OAuth configuration before packaging."
+  workingDir(rootDir)
+  commandLine("node", "scripts/android-firebase-config.mjs", "--file=${firebaseConfigFile.absolutePath}")
+}
+tasks.configureEach {
+  if ((name.startsWith("package") || name.startsWith("bundle") || name.startsWith("assemble")) &&
+      !name.contains("UnitTest") && !name.contains("AndroidTest") &&
+      !name.contains("Classes") && !name.contains("Resources") && !name.contains("Assets")) {
+    dependsOn(verifyFirebaseAuthConfiguration)
+  }
 }
 
 // Some unused dependencies are commented out below instead of being removed.

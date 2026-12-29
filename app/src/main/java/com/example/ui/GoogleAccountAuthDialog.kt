@@ -18,6 +18,7 @@ fun GoogleAccountAuthDialog(
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var applyAsNewDriver by remember { mutableStateOf(false) }
     var vehicle by remember { mutableStateOf("CAR") }
     var contactPhone by remember { mutableStateOf("") }
     var plate by remember { mutableStateOf("") }
@@ -27,6 +28,12 @@ fun GoogleAccountAuthDialog(
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Choose your Google account to sign in securely.")
             if (userRole == "DRIVER") {
+                Row {
+                    Checkbox(checked = applyAsNewDriver, onCheckedChange = { applyAsNewDriver = it })
+                    Text("Apply as a new driver", modifier = Modifier.padding(top = 12.dp))
+                }
+            }
+            if (userRole == "DRIVER" && applyAsNewDriver) {
                 OutlinedTextField(vehicle, { vehicle = it.uppercase() }, label = { Text("Vehicle type: CAR, TAXI, VAN or TRICYCLE") })
                 OutlinedTextField(contactPhone, { contactPhone = it }, label = { Text("Contact phone with country code") })
                 OutlinedTextField(plate, { plate = it }, label = { Text("Vehicle plate") })
@@ -36,14 +43,14 @@ fun GoogleAccountAuthDialog(
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         } },
         confirmButton = { TextButton(enabled = !loading, onClick = {
-            if (userRole == "DRIVER" && (plate.isBlank() || license.isBlank() || contactPhone.isBlank())) {
+            if (userRole == "DRIVER" && applyAsNewDriver && (plate.isBlank() || license.isBlank() || contactPhone.isBlank())) {
                 error = "Enter the vehicle and license details first."
             } else {
                 loading = true
                 scope.launch {
                     try {
                         val (email, name) = com.example.data.GoogleIdentity.signIn(context)
-                        onAuthenticate(email, name, contactPhone, vehicle, plate, license, true) { message -> error = message; loading = false }
+                        onAuthenticate(email, name, contactPhone, vehicle, plate, license, applyAsNewDriver) { message -> error = message; loading = false }
                     } catch (e: kotlinx.coroutines.CancellationException) { loading = false; throw e }
                     catch (e: Exception) { error = e.localizedMessage ?: "Google sign-in failed."; loading = false }
                 }

@@ -20,6 +20,7 @@ jobs:
           java-version: '21'
       - run: npm ci --ignore-scripts
       - run: npm ci --prefix functions --ignore-scripts
+      - run: npm run test:android-config
       - run: npm --prefix functions run check
       - run: npm audit --audit-level=moderate
       - run: npm audit --prefix functions --audit-level=moderate
