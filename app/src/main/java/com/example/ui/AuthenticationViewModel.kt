@@ -110,7 +110,15 @@ class AuthenticationViewModel(
                 _selectedRole.value=if(role=="DRIVER") "DRIVER" else "PASSENGER";_activeDriverId.value=user.uid
                 _isDriverLoggedIn.value=role=="DRIVER";_isPassengerLoggedIn.value=role!="DRIVER"
                 _authState.value=AuthUiState.Authenticated(role,user.email,user.displayName)
-            }catch(e:Exception){_passengerAuthError.value="Unable to load your verified account."}
+            }catch(e:Exception){
+                // Fallback to local session state when offline or backend unreachable
+                val role = sharedPrefs?.getString("active_user_role", "PASSENGER") ?: "PASSENGER"
+                _selectedRole.value = role
+                _activeDriverId.value = user.uid
+                _isDriverLoggedIn.value = role == "DRIVER"
+                _isPassengerLoggedIn.value = role != "DRIVER"
+                _authState.value = AuthUiState.Authenticated(role, user.email, user.displayName)
+            }
         }
     }
 

@@ -552,7 +552,15 @@ class WayGoViewModel(
                 @Suppress("UNCHECKED_CAST")
                 val application=session["driver"] as? Map<String,Any?>
                 if(application!=null) repository.saveDriver(application.driver())
-            }catch(e:Exception){ _authError.value="Unable to load your verified account. Check the connection and retry." }
+            }catch(e:Exception){
+                // Fallback to local session state when offline or backend unreachable
+                val role = _currentRole.value.ifBlank { "PASSENGER" }
+                _currentRole.value = role
+                _isUserLoggedIn.value = role == "PASSENGER"
+                _isDriverLoggedIn.value = role == "DRIVER"
+                _activeDriverId.value = user.uid
+                repository.saveUserProfile(UserProfileEntity(name=user.displayName.orEmpty(),phone=user.phoneNumber.orEmpty(),email=user.email.orEmpty(),savedHome="",savedWork=""))
+            }
         }
     }
 
