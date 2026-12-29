@@ -16,10 +16,14 @@ Packaging now validates configuration before producing an installable APK or app
 
 ## Verify staging
 
-Run `./gradlew signingReport` to identify the certificate used by the build. Enable the existing Firebase App Check debug provider on a designated debug emulator/device and register its debug token privately in the staging Firebase console; do not disable App Check enforcement. The callable backend uses the `us-central1` region and the staging database remains `waygodb`.
+Run `./gradlew signingReport` to identify the certificate used by the build; reporting the release variant requires its release-keystore configuration. You can also inspect the built debug APK directly with the Android SDK tool: `apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk`. Enable the existing Firebase App Check debug provider on a designated debug emulator/device and register its debug token privately in the staging Firebase console; do not disable App Check enforcement. The callable backend uses the `us-central1` region and the staging database remains `waygodb`.
 
 Verify email sign-in and repeat a failed attempt in both portals. Verify email verification and password reset. Test Google cancellation and account selection. Existing approved drivers should sign in without submitting a new application; new drivers choose “Apply as a new driver” and remain blocked until server approval. Confirm a Passenger account cannot open Driver Fleet and vice versa.
 
 Authentication uses the backend's verified account role. Missing configuration never creates a local identity or bypasses authentication. A successful compile or UI regression test does not establish that providers, certificate fingerprints, App Check, or sign-in work against the live project.
 
 References: [Firebase Android setup](https://firebase.google.com/docs/android/setup), [Google sign-in setup](https://firebase.google.com/docs/auth/android/google-signin), [Firebase Android troubleshooting](https://firebase.google.com/docs/android/troubleshooting-faq).
+
+## Verified in this workspace
+
+The correct `banjulway` Android SDK configuration was restored locally and a signed debug APK built successfully. Email/Password, Google and phone providers are enabled. The APK signing certificate SHA-1 and SHA-256 match the registered staging certificates. A live email sign-in test succeeded, an incorrect password was rejected, and the exact temporary test account was deleted. All 66 Android tests and five configuration tests passed. Interactive Google selection and full device sign-in still require a connected Android device or a Google Play-enabled emulator.
