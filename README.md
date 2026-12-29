@@ -45,7 +45,14 @@ Bash
 cp .env.example .env
 Firebase Setup
 
-Ensure your google-services.json is placed inside the app/ directory.
+Restore and validate the correct Android SDK configuration before building an APK:
+
+```sh
+gcloud auth application-default login
+node scripts/android-firebase-config.mjs --project=banjulway
+```
+
+See [Passenger and Driver Fleet authentication setup](docs/android-authentication-setup.md) for provider, signing-certificate, App Check and emulator checks. A missing or incomplete configuration now blocks packaging instead of shipping a broken sign-in screen.
 
 Deploy your Firestore rules and indexes if needed using the Firebase CLI:
 

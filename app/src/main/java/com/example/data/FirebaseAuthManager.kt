@@ -27,13 +27,15 @@ data class OidcAuthResult(
 
 object FirebaseAuthManager {
     private const val TAG = "FirebaseAuthManager"
+    const val AUTH_CONFIGURATION_ERROR = "Sign-in is not configured in this app build. Install an updated WayGo build with Firebase configuration."
+
 
     // Safe retrieve of the FirebaseAuth instance. If google-services.json is missing or
     // Firebase is not properly initialized, we catch the exception and report authentication unavailable.
-    val firebaseAuth: FirebaseAuth? by lazy {
+    val firebaseAuth: FirebaseAuth? get() {
         // Unit tests fail closed and cannot send credentials or create users in a real Firebase project.
-        if (android.os.Build.FINGERPRINT == "robolectric") return@lazy null
-        try {
+        if (android.os.Build.FINGERPRINT == "robolectric") return null
+        return try {
             FirebaseAuth.getInstance()
         } catch (e: Exception) {
             Log.i(TAG, "FirebaseAuth holds pending configuration. Authentication unavailable. Info: ${e.localizedMessage}")
@@ -71,7 +73,7 @@ object FirebaseAuthManager {
     ) {
         val auth = firebaseAuth
         if (auth == null) {
-            onError("Authentication is unavailable. Please try again later.")
+            onError(AUTH_CONFIGURATION_ERROR)
             return
         }
         val credential = com.google.firebase.auth.GoogleAuthProvider.getCredential(idToken, null)
@@ -123,7 +125,7 @@ object FirebaseAuthManager {
         val auth = firebaseAuth
 
         if (auth == null) {
-            onError("Authentication is unavailable. Please try again later.")
+            onError(AUTH_CONFIGURATION_ERROR)
             return
         }
         auth.signInWithEmailAndPassword(cleanEmail, cleanPass)
@@ -157,7 +159,7 @@ object FirebaseAuthManager {
 
         val auth = firebaseAuth
         if (auth == null) {
-            onError("Authentication is unavailable. Please try again later.")
+            onError(AUTH_CONFIGURATION_ERROR)
             return
         }
         auth.createUserWithEmailAndPassword(cleanEmail, cleanPass)
@@ -208,7 +210,7 @@ object FirebaseAuthManager {
         val cleanEmail = email.trim().lowercase()
         val auth = firebaseAuth
         if (auth == null) {
-            onError("Authentication is unavailable. Please try again later.")
+            onError(AUTH_CONFIGURATION_ERROR)
             return
         }
 
@@ -247,7 +249,7 @@ object FirebaseAuthManager {
 
         val auth = firebaseAuth
         if (auth == null) {
-            onError("Authentication is unavailable. Please try again later.")
+            onError(AUTH_CONFIGURATION_ERROR)
             return
         }
 
@@ -300,7 +302,7 @@ object FirebaseAuthManager {
         val cleanEmail = email.trim().lowercase()
         val auth = firebaseAuth
         if (auth == null) {
-            onError("Authentication is unavailable. Please try again later.")
+            onError(AUTH_CONFIGURATION_ERROR)
             return
         }
 

@@ -75,19 +75,11 @@ fun ModernSignInProvidersCard(
     var passwordVisible by remember { mutableStateOf(false) }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf("") }
-    var isSubmitting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(authError) {
-        if (authError.isNotBlank()) {
-            isSubmitting = false
-            localError = authError
-        }
-    }
-
-    LaunchedEffect(isAuthenticating) {
-        if (!isAuthenticating) {
-            isSubmitting = false
-        }
+    LaunchedEffect(activeRole) {
+        localError = ""
+        passwordInput = ""
+        passwordVisible = false
     }
 
     val cardBg = if (isDark) Color(0xFF1E293B) else PureWhite
@@ -663,11 +655,10 @@ fun ModernSignInProvidersCard(
                                     return@Button
                                 }
 
-                                isSubmitting = true
                                 Toast.makeText(context, "Authorizing driver account...", Toast.LENGTH_SHORT).show()
                                 onEmailRegisterSubmit(
                                     cleanEmail,
-                                    passwordInput.trim(),
+                                    passwordInput,
                                     derivedName,
                                     vehicleTypeInput.trim(),
                                     vehiclePlateInput.ifBlank { "BJL 9988 X" }.trim(),
@@ -676,9 +667,8 @@ fun ModernSignInProvidersCard(
                                     if (err.contains("already in use", ignoreCase = true) || err.contains("already exists", ignoreCase = true)) {
                                         // Account already registered in fleet: automatically complete sign-in!
                                         Toast.makeText(context, "Account found, signing into fleet...", Toast.LENGTH_SHORT).show()
-                                        onEmailLoginSubmit(cleanEmail, passwordInput.trim())
+                                        onEmailLoginSubmit(cleanEmail, passwordInput)
                                     } else {
-                                        isSubmitting = false
                                         localError = err
                                         Toast.makeText(context, "⚠️ $err", Toast.LENGTH_LONG).show()
                                     }
@@ -700,11 +690,10 @@ fun ModernSignInProvidersCard(
                                     return@Button
                                 }
 
-                                isSubmitting = true
-                                onEmailLoginSubmit(emailInput.trim(), passwordInput.trim())
+                                onEmailLoginSubmit(emailInput.trim(), passwordInput)
                             }
                         },
-                        enabled = !isSubmitting && !isAuthenticating,
+                        enabled = !isAuthenticating,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)
@@ -715,7 +704,7 @@ fun ModernSignInProvidersCard(
                         ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        if (isSubmitting || isAuthenticating) {
+                        if (isAuthenticating) {
                             CircularProgressIndicator(
                                 color = PureWhite,
                                 strokeWidth = 2.5.dp,
