@@ -1,0 +1,13 @@
+# Passenger and Driver Fleet authentication isolation
+
+Both portals use Firebase Authentication, but a successful Firebase credential check alone does not unlock either portal. The app requests a backend session for the selected portal. The backend reads the current user's server-managed custom claims, checks verification/disabled/revoked status, and checks current driver approval before returning a Driver Fleet session. A passenger cannot select DRIVER in a request to acquire driver privileges, and a driver cannot use passenger booking, checkout, rating or passenger-history actions.
+
+Android validates the returned UID, current Firebase UID, requested portal, server role and driver approval before committing login state. Login state is mutually exclusive. Failed session checks and logout clear both portal flags and the active driver ID; superseded session requests cannot restore an older portal. Email verification is followed by a backend permission check. Legacy Google paths require a real verified Google provider identity and no longer manufacture tokens or store a simulated Google password. SSO also resolves permissions through the backend.
+
+Backend session callers may omit the portal for backward-compatible session restoration; doing so does not grant a different role or bypass driver approval. Firestore rules continue to enforce ownership/assigned-participant access and deny client-side role/approval writes. The admin portal remains separate. Driver approval requires a privileged operator; applying as a driver does not grant Driver Fleet access.
+
+Validation includes Android identity/role/approval tests and Firebase Auth/Firestore/Functions emulator tests using real email/password sign-in. The callable tests cover missing, forged, unverified, disabled and revoked authentication, forged admin roles, opposite-portal rejection, pending/rejected driver access and cross-account privacy. Staging smoke checks use disposable identities only, with cleanup after testing. No customer passwords, claims or approval records are changed.
+
+The Android fix is version 27.0. After merging and pulling the PR in Android Studio, rebuild and install the app, then verify version 27.0 in Android App info. Physical-device Google account picker, phone OTP and end-to-end ride testing remain separate manual checks.
+
+Validation results: 95 Android tests, 50 backend/security tests and 28 live staging checks (including fixture cleanup) passed. Both dependency audits report zero vulnerabilities. Release Kotlin compilation and version 27.0 debug APK assembly passed. The staging waygoApi was updated and verified live. No device was connected for the remaining Google picker/phone OTP UI checks.

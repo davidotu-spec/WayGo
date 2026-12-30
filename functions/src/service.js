@@ -85,7 +85,12 @@ export function makeService({
     else tx.delete(dispatch);
   }
   const methods = {
-    async session(actor) {
+    async session(actor, input) {
+      if (input.portal !== undefined) {
+        requireThat(["PASSENGER", "DRIVER"].includes(input.portal), "invalid-argument", "Unknown sign-in portal.");
+        requireThat(actor.role === input.portal, "permission-denied", "This account is not authorized for the selected portal.");
+      }
+      if (actor.role === "DRIVER") await approvedDriver(actor);
       const application = (await driverRef(actor.uid).get()).data();
       return {
         uid: actor.uid,
@@ -97,6 +102,7 @@ export function makeService({
       };
     },
     async listRides(actor, input) {
+      if (actor.role !== "ADMIN") requireThat(actor.role === (input.asDriver ? "DRIVER" : "PASSENGER"), "permission-denied", "This ride history is not available for your account role.");
       let query = rides;
       if (actor.role !== "ADMIN")
         query = query.where(
@@ -707,6 +713,8 @@ export function makeService({
         );
       else actorRequired(actor);
       object(input);
+      if (["quoteRide", "createRide", "beginCheckout", "rateRide"].includes(action))
+        requireThat(actor.role === "PASSENGER", "permission-denied", "A passenger account is required.");
       requireThat(
         Object.hasOwn(methods, action),
         "invalid-argument",

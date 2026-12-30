@@ -588,3 +588,34 @@ test("booking cannot charge a fare the passenger has not confirmed", async () =>
     "failed-precondition",
   );
 });
+
+test("session enforces requested portal and current driver approval", async () => {
+  assert.equal((await service.call(alice, "session", { portal: "PASSENGER" })).role, "PASSENGER");
+  assert.equal((await service.call(driver, "session", { portal: "DRIVER" })).role, "DRIVER");
+  await rejects(() => service.call(alice, "session", { portal: "DRIVER", role: "DRIVER" }), "permission-denied");
+  await rejects(() => service.call(driver, "session", { portal: "PASSENGER" }), "permission-denied");
+  await rejects(() => service.call(admin, "session", { portal: "PASSENGER" }), "permission-denied");
+  await rejects(() => service.call(alice, "session", { portal: "ADMIN" }), "invalid-argument");
+  for (const approvalStatus of ["PENDING", "REJECTED"]) {
+    await db.doc("driver_onboardings/driver1").update({ approvalStatus });
+    await rejects(() => service.call(driver, "session", { portal: "DRIVER" }), "permission-denied");
+    await rejects(() => service.call(driver, "session"), "permission-denied");
+  }
+});
+test("driver accounts cannot quote, book, pay or rate as passengers", async () => {
+  for (const action of ["quoteRide", "createRide", "beginCheckout", "rateRide"]) {
+    await rejects(() => service.call(driver, action, { ...input, role: "PASSENGER" }), "permission-denied");
+  }
+  assert.equal((await db.doc("ride_requests/ride1").get()).exists, false);
+});
+test("ride history cannot switch roles through an asDriver input", async () => {
+  await rejects(() => service.call(alice, "listRides", { asDriver: true, role: "DRIVER" }), "permission-denied");
+  await rejects(() => service.call(driver, "listRides", { asDriver: false }), "permission-denied");
+  assert.deepEqual((await service.call(driver, "listRides", { asDriver: true })).rides, []);
+  assert.deepEqual((await service.call(alice, "listRides")).rides, []);
+});
+test("passenger accounts cannot perform driver dispatch or telemetry operations", async () => {
+  for (const action of ["acceptRide", "availableRides", "updateLocation"]) {
+    await rejects(() => service.call(alice, action, { ...input, role: "DRIVER", driverId: "driver1" }), "permission-denied");
+  }
+});
