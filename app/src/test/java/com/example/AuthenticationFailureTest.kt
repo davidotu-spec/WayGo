@@ -57,4 +57,14 @@ class AuthenticationFailureTest {
         assertFalse(model.isDriverLoggedIn.value)
     }
 
+    @Test fun accountChangesRequireTheCurrentFirebaseIdentity() = runBlocking {
+        val repository = WayGoRepository(database.dao())
+        repository.saveUserProfile(UserProfileEntity(name = "Stored owner", phone = ""))
+        val viewModel = WayGoViewModel(repository)
+        assertFalse(viewModel.savePassengerAccountContact("another-user", "Changed name", "+2200000000"))
+        assertFalse(viewModel.savePassengerAccountPlace("another-user", GAMBIA_LOCATIONS.first(), "Home"))
+        assertFalse(viewModel.removePassengerAccountPlace("another-user", 1))
+        assertEquals("Stored owner", database.dao().getUserProfile()?.name)
+    }
+
 }

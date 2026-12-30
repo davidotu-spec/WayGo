@@ -1398,6 +1398,63 @@ class WayGoViewModel(
         _driverPassword.value = ""
     }
 
+    suspend fun refreshPassengerAccountContact(expectedUid: String): Boolean {
+        val user = FirebaseAuthManager.getCurrentUser() ?: return false
+        if (expectedUid.isBlank() || user.uid != expectedUid) return false
+        val db = FirestoreManager.firestore ?: return false
+        val snapshot = kotlinx.coroutines.suspendCancellableCoroutine<com.google.firebase.firestore.DocumentSnapshot> { continuation ->
+            db.collection("users").document(expectedUid).get(com.google.firebase.firestore.Source.SERVER)
+                .addOnSuccessListener { if (continuation.isActive) continuation.resumeWith(Result.success(it)) }
+                .addOnFailureListener { if (continuation.isActive) continuation.resumeWith(Result.failure(it)) }
+        }
+        if (FirebaseAuthManager.getCurrentUser()?.uid != expectedUid) return false
+        if (snapshot.exists()) {
+            val current = userProfile.value ?: UserProfileEntity(name = "", phone = "")
+            repository.saveUserProfile(current.copy(
+                name = snapshot.getString("displayName") ?: snapshot.getString("name") ?: user.displayName.orEmpty(),
+                phone = snapshot.getString("phoneNumber") ?: snapshot.getString("phone") ?: user.phoneNumber.orEmpty(),
+                email = user.email.orEmpty()
+            ))
+        }
+        return true
+    }
+
+    // Account edits are confirmed remotely before updating this identity's local profile.
+    suspend fun savePassengerAccountContact(expectedUid: String, name: String, phone: String): Boolean {
+        val user = FirebaseAuthManager.getCurrentUser() ?: return false
+        if (expectedUid.isBlank() || user.uid != expectedUid || validatePassengerAccountProfile(name, phone) != null) return false
+        val current = userProfile.value ?: UserProfileEntity(name = "", phone = "")
+        val candidate = current.copy(name = name.trim(), phone = phone.trim().replace(" ", ""), email = user.email.orEmpty())
+        val db = FirestoreManager.firestore ?: return false
+        val ref = db.collection("users").document(expectedUid)
+        val changes = mapOf<String, Any>("displayName" to candidate.name, "name" to candidate.name,
+            "phoneNumber" to candidate.phone, "phone" to candidate.phone, "updatedAt" to System.currentTimeMillis())
+        val confirmed = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { continuation ->
+            db.runTransaction { transaction ->
+                if (transaction.get(ref).exists()) transaction.update(ref, changes)
+                else transaction.set(ref, changes + ("uid" to expectedUid))
+                true
+            }.addOnSuccessListener { if (continuation.isActive) continuation.resumeWith(Result.success(true)) }
+             .addOnFailureListener { if (continuation.isActive) continuation.resumeWith(Result.success(false)) }
+        }
+        if (!confirmed || FirebaseAuthManager.getCurrentUser()?.uid != expectedUid) return false
+        repository.saveUserProfile(candidate)
+        return true
+    }
+
+    suspend fun savePassengerAccountPlace(expectedUid: String, location: GLocation, label: String): Boolean {
+        if (expectedUid.isBlank() || FirebaseAuthManager.getCurrentUser()?.uid != expectedUid || location !in GAMBIA_LOCATIONS || label.trim().length !in 1..40) return false
+        repository.saveSavedPlace(SavedPlaceEntity(name = location.name, label = label.trim(), lat = location.lat,
+            lng = location.lng, iconType = when (label.trim().lowercase()) { "home" -> "HOME"; "work" -> "WORK"; else -> "FAVORITE" }))
+        return true
+    }
+
+    suspend fun removePassengerAccountPlace(expectedUid: String, id: Long): Boolean {
+        if (expectedUid.isBlank() || FirebaseAuthManager.getCurrentUser()?.uid != expectedUid) return false
+        repository.deleteSavedPlaceById(id)
+        return true
+    }
+
     // USER PROFILE
     fun saveProfile(name: String, phone: String, email: String, gender: String, mobileMoney: String, savedHome: String, savedWork: String, avatarIndex: Int, photoUri: String? = null) {
         viewModelScope.launch {
