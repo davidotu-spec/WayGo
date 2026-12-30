@@ -102,3 +102,35 @@ test("callable action cannot inject a custom admin role", async () => {
   );
   assert.ok(result.error);
 });
+
+test("real email authentication keeps passenger and approved driver portals isolated", async () => {
+  const fixtures = [];
+  try {
+    for (const role of ["PASSENGER", "DRIVER"]) {
+      const user = await adminAuth(admin).createUser({ email: `portal-${role.toLowerCase()}-${Date.now()}@example.test`, password: "Portal-test-only-2026!", emailVerified: true });
+      fixtures.push(user.uid);
+      if (role === "DRIVER") {
+        await adminAuth(admin).setCustomUserClaims(user.uid, { role: "DRIVER" });
+        await db.doc(`driver_onboardings/${user.uid}`).set({ approvalStatus: "APPROVED" });
+      }
+      await assert.rejects(signInWithEmailAndPassword(auth, user.email, "wrong-password"));
+      const signed = await signInWithEmailAndPassword(auth, user.email, "Portal-test-only-2026!");
+      const bearer = await signed.user.getIdToken(true);
+      const accepted = await call("session", { portal: role }, bearer);
+      assert.equal(accepted.result.uid, user.uid);
+      assert.equal(accepted.result.role, role);
+      const other = role === "PASSENGER" ? "DRIVER" : "PASSENGER";
+      assert.equal((await call("session", { portal: other, role: other }, bearer)).error.status, "PERMISSION_DENIED");
+      assert.equal((await call("reviewDriver", { driverId: user.uid, status: "APPROVED" }, bearer)).error.status, "PERMISSION_DENIED");
+      if (role === "DRIVER") {
+        await db.doc(`driver_onboardings/${user.uid}`).update({ approvalStatus: "REJECTED" });
+        assert.equal((await call("session", { portal: role }, bearer)).error.status, "PERMISSION_DENIED");
+      }
+    }
+  } finally {
+    for (const id of fixtures) {
+      await adminAuth(admin).deleteUser(id);
+      await db.doc(`driver_onboardings/${id}`).delete();
+    }
+  }
+});

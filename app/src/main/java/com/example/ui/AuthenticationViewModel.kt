@@ -95,11 +95,21 @@ class AuthenticationViewModel(
         checkCurrentUserSession()
     }
 
+    private var sessionGeneration = 0
+
+    private fun clearPortalSession() {
+        _isPassengerLoggedIn.value = false
+        _isDriverLoggedIn.value = false
+        _activeDriverId.value = ""
+    }
+
     private fun checkCurrentUserSession(
         expectedRole: String? = null,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        val generation = ++sessionGeneration
+        clearPortalSession()
         val user = FirebaseAuthManager.getCurrentUser()
         if (user == null) {
             _isPassengerAuthenticating.value = false
@@ -118,15 +128,11 @@ class AuthenticationViewModel(
         }
         viewModelScope.launch {
             try {
-                val role = SecureBackend.call("session").string("role")
-                check(FirebaseAuthManager.getCurrentUser()?.uid == user.uid) { "The account changed. Please sign in again." }
-                check(role in listOf("PASSENGER", "DRIVER")) { "Use the administrator portal for this account." }
-                check(expectedRole == null || expectedRole == role) {
-                    if (expectedRole == "DRIVER") "A verified, approved driver account is required."
-                    else "This account belongs to Driver Fleet. Select Driver Fleet to sign in."
-                }
+                val session = SecureBackend.call("session", expectedRole?.let { mapOf("portal" to it) } ?: emptyMap())
+                if (generation != sessionGeneration) return@launch
+                val role = verifiedPortalRole(session, user.uid, FirebaseAuthManager.getCurrentUser()?.uid, expectedRole)
                 _selectedRole.value = role
-                _activeDriverId.value = user.uid
+                _activeDriverId.value = if (role == "DRIVER") user.uid else ""
                 _isDriverLoggedIn.value = role == "DRIVER"
                 _isPassengerLoggedIn.value = role == "PASSENGER"
                 _authState.value = AuthUiState.Authenticated(role, user.email, user.displayName)
@@ -134,6 +140,8 @@ class AuthenticationViewModel(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (generation != sessionGeneration) return@launch
+                clearPortalSession()
                 val message = if (e is IllegalStateException) e.message ?: "Unable to load your verified account."
                     else "Unable to load your verified account. Check your connection and try again."
                 if (expectedRole == "DRIVER") _driverAuthError.value = message else _passengerAuthError.value = message
@@ -170,6 +178,7 @@ class AuthenticationViewModel(
 
     fun loginPassengerWithEmail(email: String, pass: String) {
         if (_isPassengerAuthenticating.value) return
+        clearPortalSession()
         _passengerAuthError.value = ""
         _isPassengerAuthenticating.value = true
         _authState.value = AuthUiState.Loading
@@ -204,6 +213,7 @@ class AuthenticationViewModel(
         val cleanEmail = signUpCheck.normalizedValue ?: AuthValidator.normalizeEmail(email)
         val cleanPass = pass
 
+        clearPortalSession()
         _passengerAuthError.value = ""
         _isPassengerAuthenticating.value = true
         _authState.value = AuthUiState.Loading
@@ -281,6 +291,7 @@ class AuthenticationViewModel(
         onError: (String) -> Unit = {}
     ) {
         if (_isDriverAuthenticating.value) return
+        clearPortalSession()
         _driverAuthError.value = ""
         _isDriverAuthenticating.value = true
         _authState.value = AuthUiState.Loading
@@ -363,6 +374,8 @@ class AuthenticationViewModel(
     // ==========================================
 
     fun logoutPassenger() {
+        sessionGeneration++
+        clearPortalSession()
         FirebaseAuthManager.signOut()
         _isPassengerLoggedIn.value = false
         _passengerAuthError.value = ""
@@ -370,6 +383,8 @@ class AuthenticationViewModel(
     }
 
     fun logoutDriver() {
+        sessionGeneration++
+        clearPortalSession()
         FirebaseAuthManager.signOut()
         _isDriverLoggedIn.value = false
         _driverAuthError.value = ""
@@ -378,6 +393,8 @@ class AuthenticationViewModel(
     }
 
     fun logoutAll() {
+        sessionGeneration++
+        clearPortalSession()
         FirebaseAuthManager.signOut()
         _isPassengerLoggedIn.value = false
         _isDriverLoggedIn.value = false
@@ -418,12 +435,7 @@ class AuthenticationViewModel(
         if (isCodeValid) {
             val role = _pendingVerificationRole.value
             _isVerificationPending.value = false
-            if (role == "DRIVER") {
-                checkCurrentUserSession()
-            } else {
-                _isPassengerLoggedIn.value = true
-                _selectedRole.value = "PASSENGER"
-            }
+            checkCurrentUserSession(role)
             return true
         }
         return false
