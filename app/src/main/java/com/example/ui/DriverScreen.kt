@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -58,7 +59,8 @@ fun DriverScreen(
     val trips by viewModel.allTrips.collectAsState()
     val offers by viewModel.nearbyVicinityRequests.collectAsState()
     val selectedDriverId by viewModel.activeDriverId.collectAsState()
-    val profile by viewModel.userProfile.collectAsState()
+    val theme by viewModel.themeMode.collectAsState()
+    var showPasswordSetup by remember { mutableStateOf(false) }
     val location by DriverFusedLocationTracker.locationState.collectAsState()
     val actualUid = FirebaseAuthManager.getCurrentUser()?.uid.orEmpty()
     val uid = if (actualUid == selectedDriverId) actualUid else ""
@@ -205,7 +207,7 @@ fun DriverScreen(
                 !freshLocation -> "Waiting for a fresh GPS update"
                 else -> "GPS location is up to date"
             },
-        email = profile?.email.orEmpty(),
+        email = FirebaseAuthManager.getCurrentUser()?.email.orEmpty(),
         message = operationMessage,
         onAvailability = { online ->
             if (online && !DriverFusedLocationTracker.hasLocationPermission(context))
@@ -213,7 +215,7 @@ fun DriverScreen(
                     arrayOf(
                         Manifest.permission.ACCESS_FINE_LOCATION,
                         Manifest.permission.ACCESS_COARSE_LOCATION,
-                    )
+                    ),
                 )
             else setAvailability(online)
         },
@@ -231,7 +233,7 @@ fun DriverScreen(
                 else
                     try {
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng"))
+                            Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng")),
                         )
                     } catch (e: android.content.ActivityNotFoundException) {
                         operationMessage = "Install a maps app to open navigation."
@@ -247,7 +249,28 @@ fun DriverScreen(
         onSections = { onOpenSectionSheet?.invoke() ?: viewModel.setRole("PASSENGER") },
         onSignOut = { showSignOut = true },
         modifier = modifier,
+        themeMode = theme,
+        onTheme = viewModel::setThemeMode,
+        onPasswordSetup = { showPasswordSetup = true },
+        onPermissions = {
+            try {
+                context.startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}"),
+                    ),
+                )
+            } catch (_: android.content.ActivityNotFoundException) {
+                operationMessage = "Open Android settings to manage location permissions."
+            }
+        },
     )
+    if (showPasswordSetup)
+        ForgotPasswordDialog(
+            initialEmail = FirebaseAuthManager.getCurrentUser()?.email.orEmpty(),
+            isDark = MaterialTheme.colorScheme.surface.luminance() < 0.2f,
+            onDismiss = { showPasswordSetup = false },
+        )
     if (showChat && overview.activeRide != null && driver != null)
         WayGoChatDialog(
             tripId = overview.activeRide.id,
@@ -265,7 +288,7 @@ fun DriverScreen(
                 Text(
                     if (overview.activeRide != null)
                         "You have a ride in progress. Signing out stops location updates for your passenger."
-                    else "You can sign back in when you’re ready to drive again."
+                    else "You can sign back in when you’re ready to drive again.",
                 )
             },
             confirmButton = {
@@ -274,7 +297,7 @@ fun DriverScreen(
                         showSignOut = false
                         viewModel.logoutDriver()
                         authViewModel?.logoutDriver()
-                    }
+                    },
                 ) {
                     Text("Sign out")
                 }
