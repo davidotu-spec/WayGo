@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -83,9 +84,18 @@ internal fun driverOverview(
     )
 }
 
-private val DriverInk = Color(0xFF10283F)
-private val DriverCanvas = Color(0xFFF4F7FA)
-private val DriverBorder = Color(0xFFE2E9F0)
+private val DriverInk: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface
+private val DriverCanvas: Color
+    @Composable get() = MaterialTheme.colorScheme.background
+private val DriverBorder: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+private val DriverMuted: Color
+    @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+private val DriverAccent: Color
+    @Composable get() = MaterialTheme.colorScheme.primary
+private val DriverTint: Color
+    @Composable get() = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
 
 private fun driverMoney(value: Long) =
     "${NumberFormat.getIntegerInstance(Locale.US).format(value)} GMD"
@@ -111,24 +121,30 @@ internal fun DriverDashboard(
     onSections: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onTheme: (ThemeMode) -> Unit = {},
+    onPasswordSetup: () -> Unit = {},
+    onPermissions: () -> Unit = {},
 ) {
+    var accountPage by rememberSaveable { mutableStateOf("Overview") }
     var tab by rememberSaveable { mutableStateOf("Overview") }
+    BackHandler(enabled = tab == "Account" && accountPage != "Overview") {
+        accountPage = "Overview"
+    }
     val driver = overview.driver
     val online = driver?.isOnline == true
     val active = overview.activeRide
     LaunchedEffect(active?.id) { if (active != null) tab = "Overview" }
     val nav =
         listOf(
-            "Overview" to Icons.Default.SpaceDashboard,
-            "Trips" to Icons.Default.Route,
-            "Earnings" to Icons.Default.AccountBalanceWallet,
+            "Overview" to Icons.Default.DirectionsCar,
             "Account" to Icons.Default.PersonOutline,
         )
     Scaffold(
         modifier = modifier.fillMaxSize().testTag("driver_dashboard"),
         containerColor = DriverCanvas,
         topBar = {
-            Column(Modifier.background(Color.White).statusBarsPadding()) {
+            Column(Modifier.background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -144,21 +160,11 @@ internal fun DriverDashboard(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "DRIVER WORKSPACE",
-                            fontSize = 9.sp,
-                            letterSpacing = 1.5.sp,
-                            color = NeutralGray,
+                            "Driver Fleet",
+                            fontSize = 12.sp,
+                            color = DriverMuted,
                             fontWeight = FontWeight.SemiBold,
                         )
-                    }
-                    FilledTonalIconButton(
-                        onClick = { tab = "Account" },
-                        colors =
-                            IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = BrandBlueLight
-                            ),
-                    ) {
-                        Icon(Icons.Default.PersonOutline, "Driver account", tint = BrandBluePrimary)
                     }
                 }
                 if (active != null && tab != "Overview")
@@ -170,21 +176,26 @@ internal fun DriverDashboard(
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 0.dp,
+            ) {
                 nav.forEach { (label, icon) ->
                     NavigationBarItem(
                         selected = tab == label,
                         onClick = { tab = label },
-                        icon = { Icon(icon, label) },
-                        label = { Text(label, fontSize = 11.sp) },
+                        icon = { Icon(icon, if (label == "Overview") "Fleet" else label) },
+                        label = {
+                            Text(if (label == "Overview") "Fleet" else label, fontSize = 12.sp)
+                        },
                         modifier = Modifier.testTag("driver_tab_${label.lowercase()}"),
                         colors =
                             NavigationBarItemDefaults.colors(
-                                selectedIconColor = BrandBluePrimary,
-                                selectedTextColor = BrandBluePrimary,
-                                indicatorColor = Color(0xFFE8F2FB),
-                                unselectedIconColor = NeutralGray,
-                                unselectedTextColor = NeutralGray,
+                                selectedIconColor = DriverAccent,
+                                selectedTextColor = DriverAccent,
+                                indicatorColor = DriverTint,
+                                unselectedIconColor = DriverMuted,
+                                unselectedTextColor = DriverMuted,
                             ),
                     )
                 }
@@ -199,8 +210,8 @@ internal fun DriverDashboard(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        if (tab == "Overview") "YOUR WORKDAY" else "YOUR ${tab.uppercase()}",
-                        color = BrandBluePrimary,
+                        if (tab == "Overview") "DRIVER FLEET" else "DRIVER ACCOUNT",
+                        color = DriverAccent,
                         fontSize = 10.sp,
                         letterSpacing = 1.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -211,9 +222,7 @@ internal fun DriverDashboard(
                                 if (driver == null) "Your driver account"
                                 else
                                     "Hello, ${driver.name.substringBefore(' ').ifBlank { "driver" }}."
-                            "Trips" -> "Your journeys"
-                            "Earnings" -> "Every ride counts."
-                            else -> "Made for you."
+                            else -> if (accountPage == "Trips") "Your trips" else "Account"
                         },
                         fontSize = 29.sp,
                         lineHeight = 35.sp,
@@ -327,13 +336,6 @@ internal fun DriverDashboard(
                                 )
                             }
                         item {
-                            DriverFareSummary(
-                                overview.recordedFares,
-                                overview.completed.size,
-                                overview.completed.take(7).reversed().map { it.fareGmd },
-                            )
-                        }
-                        item {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 DriverMetric(
                                     "Completed rides",
@@ -342,192 +344,176 @@ internal fun DriverDashboard(
                                     Modifier.weight(1f),
                                 )
                                 DriverMetric(
-                                    "Driver rating",
-                                    if (driver.rating > 0)
-                                        String.format(Locale.US, "%.1f", driver.rating)
-                                    else "New driver",
-                                    Icons.Default.StarOutline,
-                                    Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        if (overview.history.isNotEmpty()) {
-                            item {
-                                DriverSectionTitle(
-                                    "Recent activity",
-                                    "${overview.history.size} recorded",
-                                )
-                            }
-                            items(overview.history.take(3), key = { "recent_${it.id}" }) {
-                                DriverTripRow(it)
-                            }
-                        }
-                    }
-                    "Trips" -> {
-                        if (active != null)
-                            item {
-                                DriverActiveRideCard(
-                                    active,
-                                    busy,
-                                    onRideAction,
-                                    onNavigate,
-                                    onMessage,
-                                )
-                            }
-                        item {
-                            DriverSectionTitle("Ride history", "${overview.history.size} rides")
-                        }
-                        if (overview.history.isEmpty())
-                            item {
-                                DriverEmptyCard(
-                                    Icons.Default.Route,
-                                    "Your trips will live here",
-                                    "Completed and cancelled rides appear after they’ve been recorded.",
-                                )
-                            }
-                        items(overview.history, key = { it.id }) { DriverTripRow(it) }
-                    }
-                    "Earnings" -> {
-                        item {
-                            DriverFareSummary(
-                                overview.recordedFares,
-                                overview.completed.size,
-                                overview.completed.take(7).reversed().map { it.fareGmd },
-                            )
-                        }
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                DriverMetric(
-                                    "Average fare",
-                                    if (overview.completed.isEmpty()) "—"
-                                    else
-                                        driverMoney(
-                                            overview.recordedFares / overview.completed.size
-                                        ),
+                                    "Recorded fares",
+                                    driverMoney(overview.recordedFares),
                                     Icons.Default.Payments,
                                     Modifier.weight(1f),
                                 )
-                                DriverMetric(
-                                    "Completed rides",
-                                    overview.completed.size.toString(),
-                                    Icons.Default.TaskAlt,
-                                    Modifier.weight(1f),
-                                )
                             }
                         }
-                        item {
-                            Text(
-                                "Recorded fares are trip totals before fees. Cash is collected from passengers after each ride.",
-                                color = NeutralGray,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                            )
-                        }
-                        item {
-                            DriverSectionTitle(
-                                "Completed rides",
-                                "${overview.completed.size} recorded",
-                            )
-                        }
-                        if (overview.completed.isEmpty())
-                            item {
-                                DriverEmptyCard(
-                                    Icons.Default.AccountBalanceWallet,
-                                    "A fresh start",
-                                    "Your completed ride fares appear here. Your first ride is the beginning.",
-                                )
-                            }
-                        items(overview.completed, key = { it.id }) { DriverTripRow(it) }
                     }
                     "Account" -> {
-                        item {
-                            Surface(
-                                color = Color.White,
-                                shape = RoundedCornerShape(22.dp),
-                                border = BorderStroke(1.dp, DriverBorder),
-                            ) {
-                                Column(
-                                    Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        if (accountPage == "Trips") {
+                            item {
+                                TextButton(
+                                    onClick = { accountPage = "Overview" },
+                                    modifier = Modifier.testTag("driver_account_back"),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Surface(
-                                            color = BrandBlueLight,
-                                            shape = CircleShape,
-                                            modifier = Modifier.size(54.dp),
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    Icons.Default.PersonOutline,
-                                                    null,
-                                                    tint = BrandBluePrimary,
-                                                )
-                                            }
-                                        }
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                driver.name.ifBlank { "Driver" },
-                                                color = DriverInk,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 18.sp,
-                                            )
-                                            Text(
-                                                driver.approvalStatus.lowercase().replaceFirstChar {
-                                                    it.uppercase()
-                                                },
-                                                color =
-                                                    if (overview.approved) SuccessGreen
-                                                    else NeutralGray,
-                                                fontSize = 12.sp,
-                                            )
-                                        }
-                                    }
-                                    HorizontalDivider(color = DriverBorder)
-                                    DriverDetail(
-                                        "Vehicle",
-                                        AVAILABLE_VEHICLE_OPTIONS.firstOrNull {
-                                                it.typeId == driver.vehicleType
-                                            }
-                                            ?.displayName ?: driver.vehicleType,
-                                    )
-                                    DriverDetail(
-                                        "Registration",
-                                        driver.vehiclePlate.ifBlank { "Not available" },
-                                    )
-                                    DriverDetail("Phone", driver.phone.ifBlank { "Not provided" })
-                                    if (email.isNotBlank()) DriverDetail("Email", email)
-                                    DriverDetail("Driver ID", driver.id)
+                                    Text("Back to account")
                                 }
                             }
-                        }
-                        item {
-                            OutlinedButton(
-                                onClick = onRefresh,
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth().height(52.dp),
-                                shape = RoundedCornerShape(16.dp),
-                            ) {
-                                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Refresh account")
+                            item {
+                                DriverFareSummary(overview.recordedFares, overview.completed.size)
                             }
-                        }
-                        item {
-                            TextButton(onClick = onSections, modifier = Modifier.fillMaxWidth()) {
-                                Text("Switch app section")
+                            item {
+                                Text(
+                                    "Recorded fares are completed trip totals before fees, not a wallet balance or payout.",
+                                    color = DriverMuted,
+                                    fontSize = 13.sp,
+                                )
                             }
-                        }
-                        item {
-                            TextButton(
-                                onClick = onSignOut,
-                                modifier = Modifier.fillMaxWidth().testTag("driver_sign_out"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Logout, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Sign out")
+                            if (overview.history.isEmpty())
+                                item {
+                                    DriverEmptyCard(
+                                        Icons.Default.Route,
+                                        "No recorded trips yet",
+                                        "Completed and cancelled rides will appear here.",
+                                    )
+                                }
+                            items(overview.history, key = { it.id }) { DriverTripRow(it) }
+                        } else {
+                            item { DriverAccountProfile(driver, overview.approved, email) }
+                            item {
+                                DriverAccountAction(
+                                    "Your trips",
+                                    "History and recorded fares",
+                                    Icons.Default.Route,
+                                    "driver_account_trips",
+                                    onClick = { accountPage = "Trips" },
+                                )
+                            }
+                            item {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(22.dp),
+                                    border = BorderStroke(1.dp, DriverBorder),
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    ) {
+                                        Text(
+                                            "Vehicle & approval",
+                                            color = DriverInk,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 18.sp,
+                                        )
+                                        DriverDetail(
+                                            "Vehicle",
+                                            AVAILABLE_VEHICLE_OPTIONS.firstOrNull {
+                                                    it.typeId == driver.vehicleType
+                                                }
+                                                ?.displayName ?: driver.vehicleType,
+                                        )
+                                        DriverDetail(
+                                            "Registration",
+                                            driver.vehiclePlate.ifBlank { "Not available" },
+                                        )
+                                        DriverDetail(
+                                            "Driver rating",
+                                            if (driver.rating > 0)
+                                                String.format(Locale.US, "%.1f", driver.rating)
+                                            else "New driver",
+                                        )
+                                        Text(
+                                            "Vehicle and approval details are managed through driver verification.",
+                                            color = DriverMuted,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                            }
+                            item {
+                                DriverAccountAction(
+                                    "Sign-in & security",
+                                    "Set or reset your email password",
+                                    Icons.Default.Lock,
+                                    "driver_account_security",
+                                    onPasswordSetup,
+                                )
+                            }
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    DriverSectionTitle("Appearance", "")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
+                                            .forEach { mode ->
+                                                FilterChip(
+                                                    selected = themeMode == mode,
+                                                    onClick = { onTheme(mode) },
+                                                    label = {
+                                                        Text(
+                                                            mode.name.lowercase().replaceFirstChar {
+                                                                it.uppercase()
+                                                            },
+                                                        )
+                                                    },
+                                                    modifier =
+                                                        Modifier.testTag(
+                                                            "driver_theme_${mode.name.lowercase()}",
+                                                        ),
+                                                    colors =
+                                                        FilterChipDefaults.filterChipColors(
+                                                            selectedContainerColor = DriverTint,
+                                                            selectedLabelColor = DriverInk,
+                                                            labelColor = DriverMuted,
+                                                        ),
+                                                )
+                                            }
+                                    }
+                                }
+                            }
+                            item {
+                                DriverAccountAction(
+                                    "Location permissions",
+                                    "Manage access in Android settings",
+                                    Icons.Default.MyLocation,
+                                    "driver_account_permissions",
+                                    onPermissions,
+                                )
+                            }
+                            item {
+                                Text(
+                                    "Ride help: use passenger chat during your active ride. For a past trip, keep its reference from Your trips. For urgent assistance, use your phone’s emergency calling features.",
+                                    color = DriverMuted,
+                                    fontSize = 13.sp,
+                                    lineHeight = 20.sp,
+                                )
+                            }
+                            item {
+                                DriverAccountAction(
+                                    "Refresh account",
+                                    "Reload driver details and ride records",
+                                    Icons.Default.Refresh,
+                                    "driver_account_refresh",
+                                    onRefresh,
+                                    !busy,
+                                )
+                            }
+                            item {
+                                TextButton(
+                                    onClick = onSignOut,
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().testTag("driver_sign_out"),
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Logout,
+                                        null,
+                                        Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Sign out")
+                                }
                             }
                         }
                     }
@@ -547,7 +533,7 @@ private fun DriverAvailabilityCard(
     onClick: () -> Unit,
 ) {
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.dp, DriverBorder),
         modifier = Modifier.testTag("driver_availability_banner"),
@@ -558,7 +544,7 @@ private fun DriverAvailabilityCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    color = if (online && locationReady) Color(0xFFE9F8F0) else BrandBlueLight,
+                    color = if (online && locationReady) Color(0xFFE9F8F0) else DriverTint,
                     shape = CircleShape,
                     modifier = Modifier.size(44.dp),
                 ) {
@@ -566,7 +552,7 @@ private fun DriverAvailabilityCard(
                         Icon(
                             if (active) Icons.Default.NearMe else Icons.Default.PowerSettingsNew,
                             null,
-                            tint = if (online && locationReady) SuccessGreen else BrandBluePrimary,
+                            tint = if (online && locationReady) SuccessGreen else DriverAccent,
                         )
                     }
                 }
@@ -587,7 +573,7 @@ private fun DriverAvailabilityCard(
                         if (!approved) "You’ll be able to go online after approval."
                         else locationLabel,
                         fontSize = 12.sp,
-                        color = NeutralGray,
+                        color = DriverMuted,
                     )
                 }
                 Surface(
@@ -600,7 +586,7 @@ private fun DriverAvailabilityCard(
                         fontSize = 9.sp,
                         letterSpacing = 0.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (online) Color(0xFF147A4B) else NeutralGray,
+                        color = if (online) Color(0xFF147A4B) else DriverMuted,
                     )
                 }
             }
@@ -611,7 +597,7 @@ private fun DriverAvailabilityCard(
                 shape = RoundedCornerShape(15.dp),
                 colors =
                     ButtonDefaults.buttonColors(
-                        containerColor = if (online) DriverInk else BrandBluePrimary
+                        containerColor = if (online) Color(0xFF10283F) else DriverAccent,
                     ),
             ) {
                 if (busy) {
@@ -641,9 +627,9 @@ private fun DriverAvailabilityCard(
 }
 
 @Composable
-private fun DriverFareSummary(gross: Long, count: Int, values: List<Int>) {
+private fun DriverFareSummary(gross: Long, count: Int) {
     Surface(
-        color = DriverInk,
+        color = Color(0xFF10283F),
         shape = RoundedCornerShape(23.dp),
         modifier = Modifier.fillMaxWidth().testTag("driver_earnings_dashboard_card"),
     ) {
@@ -681,24 +667,6 @@ private fun DriverFareSummary(gross: Long, count: Int, values: List<Int>) {
                     color = Color(0xFFB3C7D9),
                     fontSize = 11.sp,
                 )
-                if (values.isNotEmpty())
-                    Row(
-                        Modifier.height(32.dp).width(82.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        val max = values.maxOrNull()?.coerceAtLeast(1) ?: 1
-                        values.forEach { value ->
-                            Box(
-                                Modifier.weight(1f)
-                                    .height((6 + 26f * value.coerceAtLeast(0) / max).dp)
-                                    .background(
-                                        Color(0xFF77BDED),
-                                        RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp),
-                                    )
-                            )
-                        }
-                    }
             }
         }
     }
@@ -712,15 +680,15 @@ private fun DriverMetric(
     modifier: Modifier,
 ) {
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, DriverBorder),
         modifier = modifier,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, null, Modifier.size(20.dp), tint = BrandBluePrimary)
+            Icon(icon, null, Modifier.size(20.dp), tint = DriverAccent)
             Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = DriverInk)
-            Text(label, fontSize = 11.sp, color = NeutralGray)
+            Text(label, fontSize = 11.sp, color = DriverMuted)
         }
     }
 }
@@ -733,9 +701,9 @@ private fun DriverOfferCard(
     onSkip: () -> Unit,
 ) {
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, BrandBluePrimary.copy(alpha = 0.3f)),
+        border = BorderStroke(1.dp, DriverAccent.copy(alpha = 0.3f)),
         modifier = Modifier.testTag("incoming_request_card_${offer.requestId}"),
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -746,7 +714,7 @@ private fun DriverOfferCard(
             ) {
                 Text(
                     "RIDE REQUEST",
-                    color = BrandBluePrimary,
+                    color = DriverAccent,
                     letterSpacing = 1.sp,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -767,13 +735,13 @@ private fun DriverOfferCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.Payments, null, Modifier.size(16.dp), tint = NeutralGray)
+                Icon(Icons.Default.Payments, null, Modifier.size(16.dp), tint = DriverMuted)
                 Text(
                     if (offer.paymentMethod == "CASH") "Cash after the ride"
                     else
                         "${offer.paymentMethod.lowercase().replaceFirstChar { it.uppercase() }} payment",
                     fontSize = 12.sp,
-                    color = NeutralGray,
+                    color = DriverMuted,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -812,9 +780,9 @@ private fun DriverActiveRideCard(
     var pin by remember(ride.id, ride.status) { mutableStateOf("") }
     var confirmComplete by remember(ride.id) { mutableStateOf(false) }
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.5.dp, BrandBluePrimary),
+        border = BorderStroke(1.5.dp, DriverAccent),
         modifier = Modifier.testTag("active_execution_card"),
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
@@ -825,7 +793,7 @@ private fun DriverActiveRideCard(
             ) {
                 Text(
                     "YOUR ACTIVE RIDE",
-                    color = BrandBluePrimary,
+                    color = DriverAccent,
                     fontSize = 10.sp,
                     letterSpacing = 1.sp,
                     fontWeight = FontWeight.Bold,
@@ -852,7 +820,7 @@ private fun DriverActiveRideCard(
                             else -> 2
                         }
                     Surface(
-                        color = if (index <= stage) BrandBlueLight else DriverCanvas,
+                        color = if (index <= stage) DriverTint else DriverCanvas,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -862,14 +830,14 @@ private fun DriverActiveRideCard(
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             fontSize = 10.sp,
                             fontWeight = if (index == stage) FontWeight.Bold else FontWeight.Medium,
-                            color = if (index <= stage) BrandBluePrimary else NeutralGray,
+                            color = if (index <= stage) DriverAccent else DriverMuted,
                         )
                     }
                 }
             }
             DriverRoute(ride.pickupName, ride.dropoffName)
             if (ride.preferences.isNotBlank())
-                Text(ride.preferences, color = NeutralGray, fontSize = 12.sp)
+                Text(ride.preferences, color = DriverMuted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onNavigate,
@@ -906,7 +874,7 @@ private fun DriverActiveRideCard(
                 "ARRIVED" -> {
                     Text(
                         "Ask your passenger for their 4-digit PIN.",
-                        color = NeutralGray,
+                        color = DriverMuted,
                         fontSize = 12.sp,
                     )
                     OutlinedTextField(
@@ -985,14 +953,14 @@ private fun DriverRoute(pickup: String, destination: String) {
                 Icon(
                     if (start) Icons.Default.MyLocation else Icons.Default.LocationOn,
                     null,
-                    tint = if (start) BrandBluePrimary else DriverInk,
+                    tint = if (start) DriverAccent else DriverInk,
                     modifier = Modifier.size(18.dp),
                 )
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (start) "Pickup" else "Destination",
                         fontSize = 10.sp,
-                        color = NeutralGray,
+                        color = DriverMuted,
                     )
                     Text(
                         name.ifBlank { "Location unavailable" },
@@ -1011,7 +979,7 @@ private fun DriverRoute(pickup: String, destination: String) {
 @Composable
 private fun DriverTripRow(trip: TripEntity) {
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, DriverBorder),
         modifier = Modifier.fillMaxWidth(),
@@ -1021,13 +989,13 @@ private fun DriverTripRow(trip: TripEntity) {
                 Text(
                     SimpleDateFormat("d MMM · HH:mm", Locale.getDefault())
                         .format(Date(trip.timestamp)),
-                    fontSize = 10.sp,
-                    color = NeutralGray,
+                    fontSize = 12.sp,
+                    color = DriverMuted,
                 )
                 Text(
                     trip.status.lowercase().replaceFirstChar { it.uppercase() },
-                    fontSize = 10.sp,
-                    color = if (trip.status == "COMPLETED") Color(0xFF147A4B) else NeutralGray,
+                    fontSize = 12.sp,
+                    color = if (trip.status == "COMPLETED") Color(0xFF147A4B) else DriverMuted,
                 )
             }
             Text(
@@ -1038,6 +1006,7 @@ private fun DriverTripRow(trip: TripEntity) {
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
             )
+            Text("Reference · ${trip.id}", color = DriverMuted, fontSize = 12.sp)
             Text(
                 driverMoney(trip.fareGmd.toLong()),
                 color = DriverInk,
@@ -1055,15 +1024,15 @@ private fun DriverEmptyCard(
     text: String,
 ) {
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, DriverBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Icon(icon, null, tint = BrandBluePrimary, modifier = Modifier.size(27.dp))
+            Icon(icon, null, tint = DriverAccent, modifier = Modifier.size(27.dp))
             Text(title, color = DriverInk, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(text, color = NeutralGray, fontSize = 12.sp, lineHeight = 18.sp)
+            Text(text, color = DriverMuted, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
 }
@@ -1076,14 +1045,103 @@ private fun DriverSectionTitle(title: String, detail: String) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, color = DriverInk, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        Text(detail, fontSize = 11.sp, color = NeutralGray)
+        Text(detail, fontSize = 11.sp, color = DriverMuted)
     }
 }
 
 @Composable
 private fun DriverDetail(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, color = NeutralGray, fontSize = 11.sp)
+        Text(label, color = DriverMuted, fontSize = 11.sp)
         Text(value, color = DriverInk, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun DriverAccountProfile(driver: DriverEntity, approved: Boolean, email: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, DriverBorder),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Surface(color = DriverTint, shape = CircleShape, modifier = Modifier.size(56.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            driver.name
+                                .split(" ")
+                                .filter { it.isNotBlank() }
+                                .take(2)
+                                .joinToString("") { it.take(1).uppercase() }
+                                .ifBlank { "D" },
+                            color = DriverAccent,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        driver.name.ifBlank { "Driver" },
+                        color = DriverInk,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (approved) "Verified driver"
+                        else driver.approvalStatus.lowercase().replaceFirstChar { it.uppercase() },
+                        color = DriverMuted,
+                        fontSize = 13.sp,
+                    )
+                }
+                Icon(
+                    if (approved) Icons.Default.Verified else Icons.Default.Pending,
+                    null,
+                    tint = DriverAccent,
+                )
+            }
+            HorizontalDivider(color = DriverBorder)
+            DriverDetail("Contact phone", driver.phone.ifBlank { "Not provided" })
+            if (email.isNotBlank()) DriverDetail("Sign-in email", email)
+        }
+    }
+}
+
+@Composable
+private fun DriverAccountAction(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tag: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, DriverBorder),
+        modifier = Modifier.fillMaxWidth().testTag(tag),
+    ) {
+        Row(
+            Modifier.padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Icon(icon, null, tint = DriverAccent)
+            Column(Modifier.weight(1f)) {
+                Text(title, color = DriverInk, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(subtitle, color = DriverMuted, fontSize = 12.sp)
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = DriverMuted)
+        }
     }
 }

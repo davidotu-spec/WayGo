@@ -60,9 +60,14 @@ class DriverDashboardTest {
         busy: Boolean = false,
         ready: Boolean = true,
         action: (String, String?) -> Unit = { _, _ -> },
+        dark: Boolean = false,
+        password: () -> Unit = {},
+        permissions: () -> Unit = {},
+        theme: (ThemeMode) -> Unit = {},
+        signOut: () -> Unit = {},
     ) {
         compose.setContent {
-            MyApplicationTheme {
+            MyApplicationTheme(darkTheme = dark) {
                 DriverDashboard(
                     state,
                     busy,
@@ -78,7 +83,10 @@ class DriverDashboardTest {
                     {},
                     {},
                     {},
-                    {},
+                    signOut,
+                    onPasswordSetup = password,
+                    onPermissions = permissions,
+                    onTheme = theme,
                 )
             }
         }
@@ -163,15 +171,22 @@ class DriverDashboardTest {
                 listOf(driver),
                 listOf(trip("a", "COMPLETED", 500), trip("b", "COMPLETED", 1250)),
                 listOf(offer),
-            )
+            ),
         )
-        compose.onNodeWithTag("driver_recorded_fares").assertTextEquals("1,750 GMD")
+        compose.onNodeWithText("1,750 GMD").assertExists()
         if (System.getProperty("roborazzi.test.record") == "true")
             compose.onRoot().captureRoboImage(filePath = "build/outputs/ui/driver-overview.png")
-        compose.onNodeWithTag("driver_tab_trips").performClick()
-        compose.onNodeWithText("Your journeys").assertIsDisplayed()
         compose.onNodeWithTag("driver_tab_account").performClick()
         compose.onNodeWithText("BJL 2048").assertExists()
+        if (System.getProperty("roborazzi.test.record") == "true")
+            compose
+                .onRoot()
+                .captureRoboImage(filePath = "build/outputs/ui/driver-account-light.png")
+        compose.onNodeWithTag("driver_account_trips").performScrollTo().performClick()
+        compose.onNodeWithText("Your trips").assertIsDisplayed()
+        compose.onNodeWithTag("driver_recorded_fares").assertTextEquals("1,750 GMD")
+        compose.onNodeWithTag("driver_account_back").performScrollTo().performClick()
+        compose.onNodeWithText("Vehicle & approval").assertExists()
     }
 
     @Test
@@ -205,5 +220,48 @@ class DriverDashboardTest {
         assertEquals(0, calls)
         compose.onNodeWithTag("confirm_complete_drive_btn").performScrollTo().performClick()
         assertEquals(1, calls)
+    }
+
+    @Test
+    fun accountDarkThemeAndSettingsActions() {
+        var passwordCalls = 0
+        var permissionCalls = 0
+        var signOutCalls = 0
+        var selectedTheme = ThemeMode.SYSTEM
+        show(
+            driverOverview("own", listOf(driver), emptyList(), emptyList()),
+            dark = true,
+            password = { passwordCalls++ },
+            permissions = { permissionCalls++ },
+            theme = { selectedTheme = it },
+            signOut = { signOutCalls++ },
+        )
+        compose.onNodeWithTag("driver_tab_trips").assertDoesNotExist()
+        compose.onNodeWithTag("driver_tab_earnings").assertDoesNotExist()
+        if (System.getProperty("roborazzi.test.record") == "true")
+            compose.onRoot().captureRoboImage(filePath = "build/outputs/ui/driver-fleet-dark.png")
+        compose.onNodeWithTag("driver_tab_account").performClick()
+        if (System.getProperty("roborazzi.test.record") == "true")
+            compose.onRoot().captureRoboImage(filePath = "build/outputs/ui/driver-account-dark.png")
+        compose
+            .onNodeWithTag("driver_screen_col")
+            .performScrollToNode(hasTestTag("driver_account_security"))
+        compose.onNodeWithTag("driver_account_security").performClick()
+        assertEquals(1, passwordCalls)
+        compose
+            .onNodeWithTag("driver_screen_col")
+            .performScrollToNode(hasTestTag("driver_theme_dark"))
+        compose.onNodeWithTag("driver_theme_dark").performClick()
+        assertEquals(ThemeMode.DARK, selectedTheme)
+        compose
+            .onNodeWithTag("driver_screen_col")
+            .performScrollToNode(hasTestTag("driver_account_permissions"))
+        compose.onNodeWithTag("driver_account_permissions").performClick()
+        assertEquals(1, permissionCalls)
+        compose
+            .onNodeWithTag("driver_screen_col")
+            .performScrollToNode(hasTestTag("driver_sign_out"))
+        compose.onNodeWithTag("driver_sign_out").performClick()
+        assertEquals(1, signOutCalls)
     }
 }
